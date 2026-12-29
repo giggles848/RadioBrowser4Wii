@@ -1,12 +1,8 @@
 # RadioBrowser4Wii
 
-Internet radio for the Wii, using stations from [Radio Browser](https://www.radio-browser.info). Not made by the Radio Browser project.
+![RadioBrowser4Wii](app/icon.png)
 
-![Popular stations](screenshots/1-popular.png)
-![Search results](screenshots/2-search.png)
-![Genres](screenshots/3-genres.png)
-![Countries](screenshots/4-countries.png)
-![Keyboard](screenshots/5-keyboard.png)
+Internet radio for the Wii, using stations from [Radio Browser](https://www.radio-browser.info). Not made by the Radio Browser project.
 
 ## Features
 
