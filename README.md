@@ -1,6 +1,6 @@
 # RadioBrowser4Wii
 
-![RadioBrowser4Wii](app/icon.png)
+<img src="logo.png" alt="RadioBrowser4Wii" width="512">
 
 Internet radio for the Wii, using stations from [Radio Browser](https://www.radio-browser.info). Not made by the Radio Browser project.
 
