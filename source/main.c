@@ -1,0 +1,842 @@
+#define _GNU_SOURCE 1
+/* RadioBrowser4Wii: internet radio. Stations come from the Radio Browser community database. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <math.h>
+#include <ctype.h>
+#include <unistd.h>
+#include <grrlib.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_MULTIPLE_MASTERS_H
+#include <wiiuse/wpad.h>
+#include <ogc/conf.h>
+#include <ogc/system.h>
+#include <ogc/mutex.h>
+#include <ogc/lwp_watchdog.h>
+#include <wiikeyboard/keyboard.h>
+#include "assets.h"
+#include "sfx.h"
+#include "audio.h"
+#include "net.h"
+#include "store.h"
+#include "api.h"
+#include "radio.h"
+#include "music.h"
+
+#define RGB(r, g, b) RGBA(r, g, b, 255)
+#define C_BG     RGB(36, 33, 31)        /* the cabinet */
+#define C_CARD   RGB(58, 53, 48)        /* station buttons */
+#define C_DARK   RGB(20, 18, 16)        /* display window, text on amber */
+#define C_TEXT   RGB(238, 232, 220)     /* not pure white, which blooms on a CRT */
+#define C_DIM    RGB(170, 160, 146)
+#define C_AMBER  RGB(236, 178, 66)      /* tabs and highlights */
+#define C_RED    RGB(214, 62, 46)       /* playing and errors */
+
+static float W = 640, OFX = 0;
+static float LM = 32, RM = 608, CX = 320;
+#define CWD (RM - LM)
+static float mx = 0, my = 0;
+static int pad_x(void) { return set_padx >= 0 ? set_padx : 0; }
+static int pad_y(void) { return set_pady >= 0 ? set_pady : 0; }
+static void fit_apply(int px_, int py_) { mx = W * px_ / 100.0f; my = 480.0f * py_ / 100.0f; }
+static void apply_view(void)
+{
+    Mtx44 p;
+    guOrtho(p, -my, 480 + my, -mx, W + mx, 0, 1000);
+    GX_LoadProjectionMtx(p, GX_ORTHOGRAPHIC);
+}
+
+#include "ui_core.h"
+
+/* ------------------------------------------------------------------ icons */
+enum { I_SEARCH, I_BACK, I_REFRESH, I_GEAR, I_INFO, I_WARN, I_WIFI, I_HOUR, I_BKSP, I_SHIFT, I_X, I_PLAY, I_STOP, I_PREV, I_NEXT, I_STAR, I_VOL, I_RADIO, I_TRASH, I_PLUS, I_LEFT, I_RIGHT, I_MINUS, I_COUNT };
+static GRRLIB_texImg *IC[I_COUNT], *T_cursor;
+static GRRLIB_texImg *ld(const unsigned char *d) { return GRRLIB_LoadTexturePNG(d); }
+/* GRRLIB places a picture by the top left corner of its scaled size and turns it about that corner, so the
+   corner is worked out from where the middle has to end up. */
+static void icon_c(int i, float cx, float cy, float size, u32 col, float deg)
+{
+    if (!IC[i]) return;
+    float s = size / IC[i]->w, a = deg * 3.14159265f / 180, h = size / 2;
+    GRRLIB_DrawImg(floorf(X(cx) - h * (cosf(a) - sinf(a)) + 0.5f), floorf(cy - h * (sinf(a) + cosf(a)) + 0.5f), IC[i], deg, s, s, col);
+}
+/* Button hints use the real Wii Remote pictures (Xelu, CC0) for A, B, 1, 2, + and -, the rest stays text. */
+enum { G_A, G_B, G_ONE, G_TWO, G_PLUS, G_MINUS, G_HOME, G_DPAD, G_UP, G_DOWN, G_LEFT, G_RIGHT, G_COUNT };
+static GRRLIB_texImg *WGL[G_COUNT];
+static int glyph_word(const char *w)
+{
+    static const struct { const char *n; int g; } M[] = { { "A", G_A }, { "B", G_B }, { "1", G_ONE }, { "2", G_TWO }, { "+", G_PLUS }, { "-", G_MINUS }, { "Up", G_UP }, { "Down", G_DOWN }, { "Left", G_LEFT }, { "Right", G_RIGHT }, { "D-pad", G_DPAD } };
+    for (size_t i = 0; i < sizeof M / sizeof M[0]; i++) if (!strcmp(w, M[i].n)) return M[i].g;
+    return -1;
+}
+static void keyrun(const char *l, float x, float y, int sz, u32 col, const char *anchor)
+{
+    struct { int g; char t[80]; float w, gap; } sg[24]; int n = 0; float gs = (float)sz + 13;
+    const char *p = l;
+    while (*p && n < 23) {
+        int sp = 0; while (*p == ' ') { sp++; p++; } if (!*p) break;
+        char wd[40]; int k = 0; while (*p && *p != ' ' && k < 39) wd[k++] = *p++; wd[k] = 0;
+        int g = glyph_word(wd);
+        if (g >= 0) { sg[n].g = g; sg[n].t[0] = 0; sg[n].w = gs; sg[n].gap = n ? (sp >= 2 ? 22.0f : 6.0f) : 0; n++; }
+        else if (n && sg[n - 1].g < 0 && sp < 2) { size_t cl = strlen(sg[n - 1].t); snprintf(sg[n - 1].t + cl, sizeof sg[0].t - cl, " %s", wd); }
+        else { sg[n].g = -1; snprintf(sg[n].t, sizeof sg[0].t, "%s", wd); sg[n].gap = n ? (sp >= 2 ? 22.0f : 6.0f) : 0; n++; }
+    }
+    float tot = 0; for (int i = 0; i < n; i++) { if (sg[i].g < 0) sg[i].w = tw(F_SEMI, sz, sg[i].t); tot += sg[i].w + sg[i].gap; }
+    float cx = anchor[0] == 'r' ? x - tot : anchor[0] == 'm' ? x - tot / 2 : x;
+    for (int i = 0; i < n; i++) {
+        cx += sg[i].gap;
+        if (sg[i].g >= 0) { if (WGL[sg[i].g]) circ(cx + gs / 2, y, gs / 2 - 1, C_TEXT); if (WGL[sg[i].g]) GRRLIB_DrawImg(floorf(X(cx)), floorf(y - gs / 2), WGL[sg[i].g], 0, gs / WGL[sg[i].g]->w, gs / WGL[sg[i].g]->w, RGBA(255, 255, 255, 255)); }
+        else text(F_SEMI, sz, sg[i].t, cx, y, col, "lm");
+        cx += sg[i].w;
+    }
+}
+
+/* ------------------------------------------------------------------ small helpers */
+static void screen_fill(u32 c) { GRRLIB_Rectangle(-mx - 4, -my - 4, W + 2 * mx + 8, 480 + 2 * my + 8, c, true); }
+static u32 mixc(u32 a, u32 b, float t)
+{
+    u32 r = 0; for (int k = 0; k < 3; k++) { int sh = 24 - 8 * k; float va = (a >> sh) & 255, vb = (b >> sh) & 255; r |= (u32)(va + (vb - va) * t) << sh; }
+    return r | 255;
+}
+static int wrap_lines(char lines[][80], int maxl, int f, int sz, const char *s, float maxw)
+{
+    int n = 0; char cur[80] = ""; char word[80];
+    const char *p = s;
+    while (*p && n < maxl) {
+        int k = 0; while (*p && *p != ' ' && k < 78) word[k++] = *p++; word[k] = 0; while (*p == ' ') p++;
+        char t[160]; snprintf(t, sizeof t, "%s%s%s", cur, cur[0] ? " " : "", word);
+        if (!cur[0] || (tw(f, sz, t) <= maxw && strlen(t) < 79)) snprintf(cur, sizeof cur, "%s", t);
+        else { snprintf(lines[n++], 80, "%s", cur); snprintf(cur, sizeof cur, "%s", word); }
+    }
+    if (cur[0] && n < maxl) snprintf(lines[n++], 80, "%s", cur);
+    return n;
+}
+
+/* ------------------------------------------------------------------ app state */
+enum { S_LIST, S_KEYB, S_SETTINGS, S_ABOUT, S_FIT };
+enum { T_POPULAR, T_VOTED, T_GENRES, T_COUNTRIES, T_FAVS, T_LINKS, T_SEARCH };
+#define Q_COUNTRIES 100
+static int scr = S_LIST, tab = T_POPULAR;
+static bool running = true; static int exit_kind; static bool menu_open, exit_confirm;
+static char toast[90]; static int toast_t;
+static void say(const char *m) { snprintf(toast, sizeof toast, "%s", m); toast_t = 150; }
+static void on_power(void) { exit_kind = 1; running = false; }
+static void on_reset(u32 irq, void *ctx) { (void)irq; (void)ctx; exit_kind = 0; running = false; }
+static void on_wpad_power(s32 chan) { (void)chan; exit_kind = 1; running = false; }
+static int app_t, rumble_t, last_scr = -1, fade_t;
+static u32 last_hover;
+
+static Station results[MAX_STATIONS]; static int nresults;
+static Country countries[MAX_COUNTRIES]; static int ncountries;
+static int page, peek = -1, genre = -1, country = -1, cpage;
+static char query[64]; static int query_kind = Q_NAME;
+
+static Station now; static bool have_now;               /* the station last chosen */
+static Station queue[MAX_STATIONS]; static int nqueue, qi;     /* the list it came from, for previous and next */
+static int remove_armed = -1;                 /* the link whose bin was pressed once */
+
+/* ------------------------------------------------------------------ the database, asked in the background */
+typedef struct { int kind; char arg[64]; } Req;
+static mutex_t api_mx; static lwp_t api_th; static bool api_live; static volatile bool api_quit, api_busy;
+static Req want_req, got_req; static volatile int want_n, got_n, seen_n;
+static char *got_body; static char got_err[160];
+static char click_uuid[40];
+static char servers[12][64]; static int nservers, server_i; static bool listed;
+
+static void pick_servers(void)                        /* the service asks apps to spread their requests over its servers */
+{
+    u8 *body = NULL; size_t n; char err[120];
+    if (http_get("https://all.api.radio-browser.info/json/servers", 64 * 1024, &body, &n, NULL, err, sizeof err) == 0 && body) {
+        nservers = api_parse_servers((char *)body, servers, 8); if (nservers < 0) nservers = 0;
+        listed = nservers > 0;
+    }
+    free(body);
+    int found = nservers;
+    static const char *spare[] = { "de1.api.radio-browser.info", "de2.api.radio-browser.info", "fi1.api.radio-browser.info" };
+    for (int i = 0; i < 3; i++) {                     /* tried as well, in case the listed ones are down */
+        bool have = false;
+        for (int k = 0; k < nservers; k++) if (!strcmp(servers[k], spare[i])) have = true;
+        if (!have) snprintf(servers[nservers++], 64, "%s", spare[i]);
+    }
+    server_i = (int)(gettime() % (u64)(found ? found : nservers));
+}
+static void *api_thread(void *arg)
+{
+    (void)arg; int done = 0;
+    while (!api_quit) {
+        LWP_MutexLock(api_mx);
+        Req r = want_req; int n = want_n; char click[40]; memcpy(click, click_uuid, sizeof click); click_uuid[0] = 0;
+        LWP_MutexUnlock(api_mx);
+        if (n == done && !click[0]) { usleep(30000); continue; }
+        api_busy = true;
+        char err[160] = ""; u8 *body = NULL; size_t len = 0;
+        if (net_setup(err, sizeof err) == 0) {
+            if (!listed) pick_servers();
+            if (click[0]) {                           /* counts a listen, which is what "Popular" is sorted by */
+                char url[200]; u8 *b = NULL; size_t l; char e2[80];
+                snprintf(url, sizeof url, "https://%s/json/url/%s", servers[server_i], click);
+                http_get(url, 16 * 1024, &b, &l, NULL, e2, sizeof e2); free(b);
+            }
+            if (n != done) for (int t = 0; t < nservers && t < 4 && !api_quit; t++) {
+                char url[600];
+                if (r.kind == Q_COUNTRIES) snprintf(url, sizeof url, "https://%s/json/countries", servers[server_i]);
+                else api_search_url(servers[server_i], r.kind, r.arg, url, sizeof url);
+                if (http_get(url, 1024 * 1024, &body, &len, NULL, err, sizeof err) == 0) break;
+                free(body); body = NULL; server_i = (server_i + 1) % nservers;
+            }
+        }
+        if (n != done) {
+            done = n;
+            LWP_MutexLock(api_mx);
+            free(got_body); got_body = (char *)body; got_req = r; got_n = n; snprintf(got_err, sizeof got_err, "%s", err);
+            LWP_MutexUnlock(api_mx);
+        } else free(body);
+        api_busy = false;
+    }
+    return NULL;
+}
+static bool loading, load_failed; static char load_err[160];
+static void ask(int kind, const char *arg)
+{
+    LWP_MutexLock(api_mx);
+    want_req.kind = kind; snprintf(want_req.arg, sizeof want_req.arg, "%s", arg ? arg : ""); want_n++;
+    LWP_MutexUnlock(api_mx);
+    loading = true; load_failed = false; page = 0; peek = -1;
+    if (kind != Q_COUNTRIES) nresults = 0;
+}
+static void api_collect(void)
+{
+    if (got_n == seen_n) return;
+    LWP_MutexLock(api_mx);
+    seen_n = got_n;
+    char *body = got_body; got_body = NULL; int kind = got_req.kind; bool current = got_n == want_n;
+    snprintf(load_err, sizeof load_err, "%s", got_err);
+    LWP_MutexUnlock(api_mx);
+    if (current) {
+        int n = -1;
+        if (body) {
+            if (kind == Q_COUNTRIES) { n = api_parse_countries(body, countries, MAX_COUNTRIES); if (n >= 0) ncountries = n; }
+            else { n = api_parse_stations(body, results, MAX_STATIONS); if (n >= 0) nresults = n; }
+            if (n < 0) snprintf(load_err, sizeof load_err, "The database sent something unexpected");
+        }
+        load_failed = n < 0; loading = false;
+    }
+    free(body);
+}
+
+static const char *GENRE[] = { "pop", "rock", "news", "talk", "jazz", "classical", "country", "hip hop", "dance", "electronic", "oldies", "80s",
+                               "90s", "latin", "reggaeton", "metal", "indie", "blues", "soul", "reggae", "ambient", "lofi", "sports", "christian" };
+#define NGENRE ((int)(sizeof GENRE / sizeof GENRE[0]))
+
+static void load_tab(void)                            /* fetches whatever the open tab shows */
+{
+    page = 0; peek = -1; load_failed = false; loading = false;
+    if (tab == T_POPULAR) ask(Q_POPULAR, NULL);
+    else if (tab == T_VOTED) ask(Q_VOTED, NULL);
+    else if (tab == T_GENRES && genre >= 0) ask(Q_TAG, GENRE[genre]);
+    else if (tab == T_COUNTRIES) { if (country >= 0) ask(Q_COUNTRY, countries[country].code); else if (!ncountries) ask(Q_COUNTRIES, NULL); }
+    else if (tab == T_SEARCH) ask(query_kind, query);
+}
+
+static void play_current(void)
+{
+    music_want(false);
+    radio_play(now.url);
+    if (now.uuid[0]) { LWP_MutexLock(api_mx); memcpy(click_uuid, now.uuid, sizeof click_uuid); LWP_MutexUnlock(api_mx); }
+}
+static void choose(const Station *list, int n, int i)
+{
+    if (n > MAX_STATIONS) n = MAX_STATIONS;
+    memmove(queue, list, (size_t)n * sizeof *queue); nqueue = n; qi = i;
+    now = queue[i]; have_now = true; remove_armed = -1;
+    play_current();
+}
+static void step_station(int d)
+{
+    if (nqueue < 2) return;
+    qi = (qi + d + nqueue) % nqueue; now = queue[qi]; remove_armed = -1;
+    play_current(); sfx_note(SFX_PAGE);
+}
+static const char *current_list(const Station **l, int *n)     /* returns a heading for the list */
+{
+    if (tab == T_FAVS) { *l = favs; *n = nfavs; return "Favorites"; }
+    if (tab == T_LINKS) { *l = links; *n = nlinks; return "My links"; }
+    *l = results; *n = nresults; return "";
+}
+static void volume_step(int d)
+{
+    int v = set_volume + d; if (v < 0 || v > 5) return;
+    set_volume = v; audio_music_volume(v); settings_save(); sfx_note(SFX_TOGGLE);
+}
+static void favorite(const Station *s)
+{
+    bool on = fav_toggle(s); say(on ? "Added to favorites" : "Removed from favorites");
+    if (!store_ok()) say("No SD card: favorites will not be saved");
+    sfx_note(SFX_TOGGLE);
+}
+
+/* ------------------------------------------------------------------ widgets */
+static bool button(float x, float y, float w, float h, const char *label, int ic, bool lit)
+{
+    bool hv = hit(x, y, w, h);
+    u32 fill = hv ? C_TEXT : lit ? C_AMBER : C_CARD, tc = hv || lit ? C_DARK : C_TEXT;
+    rrect(x, y, w, h, 8, fill);
+    float cy = y + h / 2;
+    if (ic >= 0 && label[0]) { float tot = tw(F_BOLD, 15, label) + 24; icon_c(ic, x + (w - tot) / 2 + 8, cy, 16, tc, 0); text(F_BOLD, 15, label, x + (w - tot) / 2 + 24, cy, tc, "lm"); }
+    else if (ic >= 0) icon_c(ic, x + w / 2, cy, h * 0.55f, tc, 0);
+    else text(F_BOLD, 15, label, x + w / 2, cy, tc, "mm");
+    return click(x, y, w, h);
+}
+static float button_w(const char *label, bool ic) { return tw(F_BOLD, 15, label) + 28 + (ic ? 24 : 0); }
+static void band(float y, float h, u32 c) { GRRLIB_Rectangle(-mx - 4, y, W + 2 * mx + 8, h, c, true); }
+static void footer(void) { band(442, 42 + my, C_DARK); }
+static void hint(const char *l) { footer(); keyrun(l, LM, 459, 14, C_TEXT, "lm"); }
+/* Leftmost and rightmost lit pixel of a string, measured from where the string starts. */
+static void ink(int f, int sz, const char *s, int *left, int *right)
+{
+    int pen = 0; *left = 9999; *right = 0;
+    for (; *s; s++) {
+        const Glyph *g = get_glyph(f, sz, (unsigned char)*s);
+        if (g->w) { if (pen + g->left < *left) *left = pen + g->left; if (pen + g->left + g->w > *right) *right = pen + g->left + g->w; }
+        pen += g->adv;
+    }
+}
+
+/* The name is in three fonts. The parts are spaced by their lit pixels, so the 4 has the same gap on both sides. */
+static void logo(float x, float y, int sz)
+{
+    static const struct { int f; const char *s; u32 col; } part[3] = { { F_LOGO, "RadioBrowser", C_AMBER }, { F_FOUR, "4", C_AMBER }, { F_WII, "Wii", C_AMBER } };
+    float base = y + sz * 0.35f;                       /* one baseline for all three */
+    float end = 0;
+    for (int i = 0; i < 3; i++) {
+        int n = part[i].f == F_WII ? sz + 6 : part[i].f == F_FOUR ? sz + 1 : sz, l, r;
+        ink(part[i].f, n, part[i].s, &l, &r);
+        float at = i ? end + 9 - l : x;
+        text(part[i].f, n, part[i].s, at + 2, base + 2, C_DARK, "ls");
+        text(part[i].f, n, part[i].s, at, base, part[i].col, "ls");
+        end = at + r;
+    }
+}
+/* header of the screens without the player: back button and title, over a thin amber line */
+static void topbar(const char *title, bool *back)
+{
+    bool b = button(LM, 18, 40, 40, "", I_BACK, false);
+    text(F_BOLD, 24, title, LM + 54, 38, C_TEXT, "lm");
+    rrect(LM, 68, CWD, 2, 0, C_AMBER);
+    if (back) *back = b;
+}
+static void spinner(float cx, float cy, float r, u32 col, u32 bg)
+{
+    const int N = 10; int head = (app_t / 4) % N;
+    for (int i = 0; i < N; i++) {
+        float a = i * 2.0f * 3.14159265f / N, t = 1.0f - ((head - i + N) % N) / (float)(N - 1) * 0.88f;
+        circ(cx + sinf(a) * r, cy - cosf(a) * r, r * (0.1f + 0.08f * t), mixc(bg, col, t));
+    }
+}
+static void card(float x, float y, float w, float h) { rrect(x, y, w, h, 14, C_AMBER); rrect(x + 3, y + 3, w - 6, h - 6, 12, C_BG); }
+
+/* ------------------------------------------------------------------ screen fit */
+static int fit_px = 0, fit_py = 0;
+static void dashed_rect(float x0, float y0, float x1, float y1, u32 col)
+{
+    for (float x = x0; x < x1; x += 16) { GRRLIB_Rectangle(X(x), y0 - 1, fminf(8, x1 - x), 2, col, true); GRRLIB_Rectangle(X(x), y1 - 1, fminf(8, x1 - x), 2, col, true); }
+    for (float y = y0; y < y1; y += 16) { GRRLIB_Rectangle(X(x0) - 1, y, 2, fminf(8, y1 - y), col, true); GRRLIB_Rectangle(X(x1) - 1, y, 2, fminf(8, y1 - y), col, true); }
+}
+static void fit_leave(bool save)
+{
+    if (save) { set_padx = fit_px; set_pady = fit_py; settings_save(); }
+    fit_apply(pad_x(), pad_y()); apply_view(); scr = S_SETTINGS; sfx_note(save ? SFX_TOGGLE : SFX_BACK);
+}
+static bool step_btn(float cx, float cy, bool plus)
+{
+    bool hv = hit(cx - 18, cy - 18, 36, 36); rrect(cx - 18, cy - 18, 36, 36, 8, hv ? C_AMBER : C_CARD);
+    text(F_BOLD, 24, plus ? "+" : "-", cx, cy - 1, hv ? C_DARK : C_TEXT, "mm"); return click(cx - 18, cy - 18, 36, 36);
+}
+static void s_fit(void)
+{
+    bool ch = false;
+    if (pressed & WPAD_BUTTON_RIGHT) { if (fit_px < 15) fit_px++; ch = true; }
+    if (pressed & WPAD_BUTTON_LEFT) { if (fit_px > 0) fit_px--; ch = true; }
+    if (pressed & WPAD_BUTTON_UP) { if (fit_py < 15) fit_py++; ch = true; }
+    if (pressed & WPAD_BUTTON_DOWN) { if (fit_py > 0) fit_py--; ch = true; }
+    if (pressed & WPAD_BUTTON_B) { fit_leave(false); return; }
+    float l = -mx - OFX, r = W + mx - OFX, t = -my, b = 480 + my;       /* the white frame sits on the real edges of the picture */
+    GRRLIB_Rectangle(X(l), t, r - l, 6, C_TEXT, true); GRRLIB_Rectangle(X(l), b - 6, r - l, 6, C_TEXT, true);
+    GRRLIB_Rectangle(X(l), t, 6, b - t, C_TEXT, true); GRRLIB_Rectangle(X(r) - 6, t, 6, b - t, C_TEXT, true);
+    dashed_rect(0, 0, W, 480, C_TEXT);
+    text(F_BOLD, 26, "Adjust screen size", CX, 130, C_TEXT, "mm");
+    text(F_SEMI, 15, "Adjust until the whole white frame is visible.", CX, 174, C_TEXT, "mm");
+    text(F_SEMI, 15, "The dashed line is where the app draws.", CX, 196, C_TEXT, "mm");
+    char v[8];
+    text(F_BOLD, 18, "Left and right", CX - 148, 250, C_TEXT, "lm"); snprintf(v, sizeof v, "%d%%", fit_px);
+    if (step_btn(CX + 64, 250, false) && fit_px > 0) { fit_px--; ch = true; }
+    text(F_BOLD, 22, v, CX + 112, 250, C_TEXT, "mm");
+    if (step_btn(CX + 160, 250, true) && fit_px < 15) { fit_px++; ch = true; }
+    text(F_BOLD, 18, "Top and bottom", CX - 148, 302, C_TEXT, "lm"); snprintf(v, sizeof v, "%d%%", fit_py);
+    if (step_btn(CX + 64, 302, false) && fit_py > 0) { fit_py--; ch = true; }
+    text(F_BOLD, 22, v, CX + 112, 302, C_TEXT, "mm");
+    if (step_btn(CX + 160, 302, true) && fit_py < 15) { fit_py++; ch = true; }
+    if (button(CX - 168, 354, 160, 38, "Reset", -1, false)) { fit_px = fit_py = 0; ch = true; }
+    if (button(CX + 8, 354, 160, 38, "Done", -1, true)) { fit_leave(true); return; }
+    if (ch) { fit_apply(fit_px, fit_py); apply_view(); sfx_note(SFX_PAGE); }
+    hint("A Select   B Cancel");
+}
+/* ------------------------------------------------------------------ on-screen keyboard, for searching and for adding a link */
+static char kb_buf[200]; static bool kb_shift, kb_url;
+static void kb_open(bool url) { kb_url = url; snprintf(kb_buf, sizeof kb_buf, "%s", url ? "" : query); kb_shift = false; scr = S_KEYB; }
+static void kb_finish(void)
+{
+    if (kb_url) {
+        if (!kb_buf[0]) { scr = S_LIST; return; }
+        if (!link_add(kb_buf)) { say("That is not a web address"); return; }
+        if (!store_ok()) say("No SD card: this link will not be saved");
+        scr = S_LIST; page = nlinks / 8; sfx_note(SFX_PAGE); return;
+    }
+    if (!kb_buf[0]) { scr = S_LIST; return; }
+    snprintf(query, sizeof query, "%s", kb_buf); tab = T_SEARCH; scr = S_LIST; load_tab(); sfx_note(SFX_PAGE);
+}
+static void kb_add(char c)
+{
+    size_t l = strlen(kb_buf), max = kb_url ? sizeof kb_buf - 1 : sizeof query - 1;
+    if (l < max) { kb_buf[l] = c; kb_buf[l + 1] = 0; sfx_note(SFX_KEY); }
+}
+static void kb_del(void) { size_t l = strlen(kb_buf); if (l) { kb_buf[l - 1] = 0; sfx_note(SFX_BACK); } }
+static void tail_fit(char *out, size_t n, int f, int sz, const char *s, float maxw) { while (*s && tw(f, sz, s) > maxw) s++; snprintf(out, n, "%s", s); }
+static void s_keyb(void)
+{
+    static const char *KR[5] = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "-_.'&" };
+    bool bk = false; topbar(kb_url ? "Add a link" : "Search", &bk);
+    if (bk || (pressed & WPAD_BUTTON_B)) { scr = S_LIST; sfx_note(SFX_BACK); return; }
+    for (int i = 0; i < kq_n; i++) {
+        u16 c = kq[i];
+        if (c == KS_BackSpace) kb_del();
+        else if (c == KS_Return || c == KS_KP_Enter) { kb_finish(); return; }
+        else if (c >= 32 && c < 127 && !(kb_url && c == ' ')) kb_add((char)c);
+    }
+    if (kb_url) text(F_SEMI, 14, "Type a stream or playlist address.", LM, 92, C_TEXT, "lm");
+    else {
+        static const char *SM[3] = { "Name", "Genre", "State" }; static const int SK[3] = { Q_NAME, Q_TAG, Q_REGION };
+        float x = LM; text(F_SEMI, 14, "Search by", x, 92, C_TEXT, "lm"); x += tw(F_SEMI, 14, "Search by") + 12;
+        for (int i = 0; i < 3; i++) { float w = button_w(SM[i], false); if (button(x, 78, w, 30, SM[i], -1, query_kind == SK[i])) { query_kind = SK[i]; sfx_note(SFX_TOGGLE); } x += w + 8; }
+    }
+    rrect(LM, 148, CWD, 3, 0, C_TEXT);
+    char shown[210], t[210]; snprintf(shown, sizeof shown, "%s%s", kb_buf, (app_t / 30) % 2 ? "|" : " ");
+    tail_fit(t, sizeof t, F_BOLD, 20, shown, CWD); text(F_BOLD, 20, t, LM, 130, C_TEXT, "lm");
+    bool phys_shift = kbd_shift_down();
+    float gap = 7, kw = (CWD - 9 * gap) / 10, kh = 34, y0 = 170;
+    for (int r = 0; r < 5; r++) {
+        const char *row = r == 4 && kb_url ? "-_.:/?=&%~" : KR[r];
+        float off = r == 2 ? kw * 0.5f : r == 3 ? kw * 1.0f : r == 4 && !kb_url ? kw * 2.5f : 0;
+        for (int c = 0; row[c]; c++) {
+            float x = LM + off + c * (kw + gap), y = y0 + r * 41; bool hv = hit(x, y, kw, kh), lk = kbd_lit_ch(row[c]);
+            char ch[2] = { row[c], 0 }; if ((kb_shift || phys_shift) && isalpha((unsigned char)ch[0])) ch[0] = (char)toupper((unsigned char)ch[0]);
+            rrect(x, y, kw, kh, 5, hv || lk ? C_AMBER : C_CARD);
+            text(F_BOLD, 18, ch, x + kw / 2, y + kh / 2, hv || lk ? C_DARK : C_TEXT, "mm");
+            if (click(x, y, kw, kh)) kb_add(ch[0]);
+        }
+    }
+    float y = y0 + 5 * 41 + 4, x = LM;
+    if (button(x, y, 100, 36, "Shift", I_SHIFT, kb_shift || phys_shift)) kb_shift = !kb_shift; x += 108;
+    if (!kb_url) { if (button(x, y, 140, 36, "Space", -1, kbd_lit_sym(' ', 0))) kb_add(' '); x += 148; }
+    if (button(x, y, 112, 36, "Delete", I_BKSP, kbd_lit_sym(KS_BackSpace, 0)) || (pressed & WPAD_BUTTON_MINUS)) kb_del();
+    { const char *l = kb_url ? "Add" : "Search"; if (button(RM - 130, y, 130, 36, l, kb_url ? I_PLUS : I_SEARCH, true) || (pressed & WPAD_BUTTON_PLUS)) kb_finish(); }
+    hint(kbd_seen ? "Type on the keyboard   Enter Done   Esc Cancel" : "A Type   - Delete   + Done   B Cancel");
+}
+
+/* ------------------------------------------------------------------ the deck: logo, display window and player buttons, always on top */
+static void toggle_play(void)
+{
+    RadioInfo ri; radio_info(&ri);
+    if (ri.state != R_IDLE && ri.state != R_FAILED) radio_stop(); else play_current();
+    sfx_note(SFX_SELECT);
+}
+static void deck(void)
+{
+    logo(LM, 34, 30);
+    { float w = button_w("Settings", true), x = RM - w; if (button(x, 18, w, 34, "Settings", I_GEAR, false)) { scr = S_SETTINGS; sfx_note(SFX_PAGE); }
+      w = button_w("Search", true); x -= w + 8; if (button(x, 18, w, 34, "Search", I_SEARCH, false) || (pressed & WPAD_BUTTON_1)) { kb_open(false); sfx_note(SFX_PAGE); } }
+
+    float y = 66, h = 92, ctl = 190, tx = LM + 16, room = CWD - ctl - 34;
+    rrect(LM, y, CWD, h, 14, C_DARK);
+    if (!have_now) {
+        text(F_BOLD, 20, "Nothing playing", tx, y + 34, C_AMBER, "lm");
+        text(F_SEMI, 14, "Pick a station below.", tx, y + 60, C_DIM, "lm");
+        return;
+    }
+    RadioInfo ri; radio_info(&ri);
+    bool active = ri.state != R_IDLE && ri.state != R_FAILED;
+    char f[140]; fit(f, sizeof f, F_BOLD, 20, now.name, room); text(F_BOLD, 20, f, tx, y + 21, C_AMBER, "lm");
+    char l[2][80]; int n = 0;
+    if (ri.state == R_PLAYING) {
+        const char *dash = strstr(ri.title, " - ");
+        if (dash && dash > ri.title && dash[3]) {      /* "Band - Song": band in bold, song under it */
+            char band_name[128]; snprintf(band_name, sizeof band_name, "%.*s", (int)(dash - ri.title), ri.title);
+            fit(f, sizeof f, F_BOLD, 17, band_name, room - 1);
+            text(F_BOLD, 17, f, tx, y + 43, C_TEXT, "lm"); text(F_BOLD, 17, f, tx + 1, y + 43, C_TEXT, "lm");   /* drawn twice for a heavier line */
+            fit(f, sizeof f, F_SEMI, 15, dash + 3, room); text(F_SEMI, 15, f, tx, y + 61, C_DIM, "lm");
+        } else if (ri.title[0]) {
+            n = wrap_lines(l, 2, F_SEMI, 15, ri.title, room);
+            for (int i = 0; i < n; i++) { fit(f, sizeof f, F_SEMI, 15, l[i], room); text(F_SEMI, 15, f, tx, y + 43 + i * 17, C_TEXT, "lm"); }
+        }
+        int sec = audio_seconds(); char st[32];
+        snprintf(st, sizeof st, "On air  %d:%02d", sec / 60, sec % 60);
+        circ(tx + 4, y + 79, 4, C_RED); text(F_SEMI, 13, st, tx + 16, y + 79, C_DIM, "lm");
+    } else if (ri.state == R_CONNECTING || ri.state == R_BUFFERING) {
+        spinner(tx + 9, y + 54, 9, C_AMBER, C_DARK);
+        char m[40]; if (ri.state == R_BUFFERING) snprintf(m, sizeof m, "Buffering %d%%", ri.buffered); else snprintf(m, sizeof m, "Connecting");
+        text(F_SEMI, 15, m, tx + 28, y + 54, C_TEXT, "lm");
+    } else if (ri.state == R_FAILED) {
+        text(F_BOLD, 14, "Could not play this station", tx, y + 43, C_RED, "lm");
+        n = wrap_lines(l, 2, F_SEMI, 12, ri.error, room);
+        for (int i = 0; i < n; i++) { fit(f, sizeof f, F_SEMI, 12, l[i], room); text(F_SEMI, 12, f, tx, y + 61 + i * 16, C_TEXT, "lm"); }
+    } else text(F_SEMI, 15, "Stopped", tx, y + 48, C_DIM, "lm");
+
+    float x = RM - ctl - 8;
+    if (button(x, y + 9, 42, 38, "", I_PREV, false)) step_station(-1);
+    if (button(x + 48, y + 9, 42, 38, "", active ? I_STOP : I_PLAY, true)) toggle_play();
+    if (button(x + 96, y + 9, 42, 38, "", I_NEXT, false)) step_station(1);
+    bool fav = fav_find(&now) >= 0;
+    if (button(x + 144, y + 9, 42, 38, "", I_STAR, fav)) favorite(&now);
+    if (button(x, y + 56, 42, 28, "", I_MINUS, false)) volume_step(-1);
+    for (int i = 0; i < 5; i++) rrect(x + 50 + i * 18, y + 80 - (8 + i * 4), 12, 8 + i * 4, 2, i < set_volume ? C_AMBER : C_CARD);
+    if (button(x + 144, y + 56, 42, 28, "", I_PLUS, false)) volume_step(1);
+}
+
+/* ------------------------------------------------------------------ the tabs: one bar, with the open section filled in */
+static void set_tab(int t)
+{
+    if (t == tab) { if (t == T_GENRES && genre >= 0) genre = -1; else if (t == T_COUNTRIES && country >= 0) country = -1; else return; }
+    else tab = t;
+    remove_armed = -1; load_tab(); sfx_note(SFX_PAGE);
+}
+static void tabs(void)
+{
+    static const char *TN[6] = { "Popular", "Top voted", "Genres", "Countries", "Favorites", "My links" };
+    float y = 168, h = 40;
+    rrect(LM, y, CWD, h, 8, C_AMBER);
+    float seg = (CWD - 8) / 6;
+    for (int i = 0; i < 6; i++) {
+        float x = LM + 4 + i * seg; bool hv = hit(x, y, seg, h), on = i == tab;
+        if (on || hv) rrect(x + 1, y + 4, seg - 2, h - 8, 6, on ? C_DARK : C_TEXT);
+        text(F_BOLD, 15, TN[i], x + seg / 2, y + h / 2, on ? C_AMBER : C_DARK, "mm");
+        if (click(x, y, seg, h)) set_tab(i);
+    }
+}
+
+/* ------------------------------------------------------------------ station buttons and the other lists */
+#define GRID_Y 218
+#define CARD_H 50
+#define PER_PAGE 8
+static void place_line(const Station *s, char *out, size_t n)
+{
+    if (!s->uuid[0]) snprintf(out, n, "%s", s->url);
+    else snprintf(out, n, "%s%s%s", s->region, s->region[0] && s->country[0] ? ", " : "", s->country);
+}
+static void slot(int k, float *x, float *y, float *w)
+{
+    *w = (CWD - 8) / 2; *x = LM + (k % 2) * (*w + 8); *y = GRID_Y + (k / 2) * (CARD_H + 5);
+}
+static void station_card(const Station *l, int n, int i, int k)
+{
+    const Station *s = &l[i]; float x, y, w; slot(k, &x, &y, &w);
+    bool link = tab == T_LINKS, hv = hit(x, y, w - (link ? 40 : 0), CARD_H), playing = have_now && !strcmp(now.url, s->url);
+    if (hv) peek = i;
+    rrect(x, y, w, CARD_H, 9, hv ? C_TEXT : C_CARD);
+    u32 tc = hv ? C_DARK : C_TEXT, dc = hv ? C_DARK : C_DIM;
+    if (playing) rrect(x + 5, y + 8, 5, CARD_H - 16, 2, C_RED);
+    float room = w - 30;
+    if (link) room -= 34; else if (tab != T_FAVS && fav_find(s) >= 0) { icon_c(I_STAR, x + w - 18, y + 16, 15, hv ? C_DARK : C_AMBER, 0); room -= 20; }
+    char f[80], pl[420]; fit(f, sizeof f, F_BOLD, 16, s->name, room); text(F_BOLD, 16, f, x + 17, y + 17, tc, "lm");
+    place_line(s, pl, sizeof pl); fit(f, sizeof f, F_SEMI, 12, pl, w - (link ? 64 : 30)); text(F_SEMI, 12, f, x + 17, y + 36, dc, "lm");
+    if (link) {
+        bool armed = remove_armed == i;
+        if (button(x + w - 40, y + 8, 34, 34, "", I_TRASH, armed)) {
+            if (!armed) { remove_armed = i; say("Press the bin again to remove this link"); }
+            else { if (playing) { radio_stop(); have_now = false; } link_remove(i); remove_armed = -1; say("Link removed"); }
+            return;
+        }
+    }
+    if (click(x, y, w - (link ? 40 : 0), CARD_H)) { choose(l, n, i); sfx_note(SFX_SELECT); }
+}
+static void pager(int *pg, int pages)
+{
+    char s[24]; snprintf(s, sizeof s, "%d of %d", *pg + 1, pages);
+    int d = 0;
+    { bool en = *pg > 0, hv = hit(RM - 118, 445, 32, 28); if (en && hv) rrect(RM - 118, 445, 32, 28, 6, C_CARD); icon_c(I_LEFT, RM - 102, 459, 18, en ? C_TEXT : C_CARD, 0); if (click(RM - 118, 445, 32, 28)) d = -1; }
+    text(F_BOLD, 14, s, RM - 59, 459, C_TEXT, "mm");
+    { bool en = *pg + 1 < pages, hv = hit(RM - 32, 445, 32, 28); if (en && hv) rrect(RM - 32, 445, 32, 28, 6, C_CARD); icon_c(I_RIGHT, RM - 16, 459, 18, en ? C_TEXT : C_CARD, 0); if (click(RM - 32, 445, 32, 28)) d = 1; }
+    if (pressed & WPAD_BUTTON_PLUS) d = 1;
+    if (pressed & WPAD_BUTTON_MINUS) d = -1;
+    if (d && *pg + d >= 0 && *pg + d < pages) { *pg += d; remove_armed = -1; sfx_note(SFX_PAGE); }
+}
+static void genre_grid(void)
+{
+    float gap = 8, w = (CWD - 3 * gap) / 4, h = 33;
+    for (int i = 0; i < NGENRE; i++) {
+        float x = LM + (i % 4) * (w + gap), y = GRID_Y + (i / 4) * (h + 4);
+        char t[24]; snprintf(t, sizeof t, "%s", GENRE[i]); t[0] = (char)toupper((unsigned char)t[0]);
+        if (button(x, y, w, h, t, -1, false)) { genre = i; load_tab(); sfx_note(SFX_SELECT); return; }
+    }
+    hint("A Open   1 Search   Left Right Station   Up Down Volume");
+}
+static void country_list(void)
+{
+    int rows = 6, per = rows * 2, pages = ncountries ? (ncountries + per - 1) / per : 1; if (cpage >= pages) cpage = 0;
+    float gap = 8, w = (CWD - gap) / 2;
+    for (int k = 0; k < per && cpage * per + k < ncountries; k++) {
+        int i = cpage * per + k; const Country *c = &countries[i];
+        float x = LM + (k / rows) * (w + gap), y = GRID_Y + (k % rows) * 37; bool hv = hit(x, y, w, 33);
+        rrect(x, y, w, 33, 7, hv ? C_TEXT : C_CARD);
+        char num[16]; snprintf(num, sizeof num, "%d", c->count);
+        text(F_SEMI, 13, num, x + w - 12, y + 17, hv ? C_DARK : C_DIM, "rm");
+        char t[60]; fit(t, sizeof t, F_BOLD, 15, c->name, w - 76); text(F_BOLD, 15, t, x + 12, y + 17, hv ? C_DARK : C_TEXT, "lm");
+        if (click(x, y, w, 33)) { country = i; load_tab(); sfx_note(SFX_SELECT); return; }
+    }
+    hint("A Open   + - Page   1 Search");
+    pager(&cpage, pages);
+}
+static void message(const char *l1, const char *l2)
+{
+    text(F_BOLD, 22, l1, CX, GRID_Y + 56, C_TEXT, "mm");
+    char lines[4][80]; int n = wrap_lines(lines, 4, F_SEMI, 15, l2, CWD - 40);
+    for (int i = 0; i < n; i++) text(F_SEMI, 15, lines[i], CX, GRID_Y + 90 + i * 21, C_DIM, "mm");
+}
+static void s_list(void)
+{
+    deck(); if (scr != S_LIST) return;
+    tabs();
+    if (pressed & WPAD_BUTTON_B) {
+        if (tab == T_GENRES && genre >= 0) { genre = -1; load_tab(); sfx_note(SFX_BACK); return; }
+        if (tab == T_COUNTRIES && country >= 0) { country = -1; load_tab(); sfx_note(SFX_BACK); return; }
+        if (tab == T_SEARCH) { tab = T_POPULAR; load_tab(); sfx_note(SFX_BACK); return; }
+    }
+    /* with the remote pointing at the screen, the D-pad is free for the player */
+    if (last_ir_ok && !kbd_nav_on && have_now) {
+        if (pressed & WPAD_BUTTON_LEFT) step_station(-1);
+        if (pressed & WPAD_BUTTON_RIGHT) step_station(1);
+        if (pressed & WPAD_BUTTON_UP) volume_step(1);
+        if (pressed & WPAD_BUTTON_DOWN) volume_step(-1);
+    }
+    if (loading) { spinner(CX, GRID_Y + 70, 22, C_AMBER, C_BG); text(F_BOLD, 16, "Loading", CX, GRID_Y + 122, C_TEXT, "mm"); hint("1 Search"); return; }
+    if (load_failed && tab != T_FAVS && tab != T_LINKS) {
+        message("Could not load the list", load_err);
+        if (button(CX - 80, GRID_Y + 150, 160, 40, "Try again", I_REFRESH, true)) { load_tab(); return; }
+        hint("A Select   1 Search"); return;
+    }
+    if (tab == T_GENRES && genre < 0) { genre_grid(); return; }
+    if (tab == T_COUNTRIES && country < 0) { country_list(); return; }
+
+    const Station *l; int n; current_list(&l, &n);
+    int extra = tab == T_LINKS ? 1 : 0;            /* "Add a link" takes the first place */
+    int total = n + extra, pages = total ? (total + PER_PAGE - 1) / PER_PAGE : 1; if (page >= pages) page = pages - 1;
+    if (peek >= n) peek = -1;
+    if (total == 0) {
+        message(tab == T_FAVS ? "No favorites yet" : "No stations found", tab == T_FAVS ? "Point at a station and press 2 to keep it here." : "Try another search.");
+    } else {
+        peek = -1;
+        for (int k = 0; k < PER_PAGE && page * PER_PAGE + k < total; k++) {
+            int i = page * PER_PAGE + k - extra;
+            if (i < 0) { float x, y, w; slot(k, &x, &y, &w); if (button(x, y, w, CARD_H, "Add a link", I_PLUS, true)) { kb_open(true); sfx_note(SFX_PAGE); return; } continue; }
+            current_list(&l, &n); if (i >= n) break;
+            station_card(l, n, i, k);
+            if (scr != S_LIST) return;
+        }
+        if ((pressed & WPAD_BUTTON_2) && peek >= 0) { current_list(&l, &n); if (peek < n) { Station s = l[peek]; favorite(&s); } }
+    }
+    char h[140] = "A Play   2 Favorite   + - Page";
+    if (tab == T_GENRES) snprintf(h, sizeof h, "A Play   2 Favorite   B Genres");
+    else if (tab == T_COUNTRIES) snprintf(h, sizeof h, "A Play   2 Favorite   B Countries");
+    else if (tab == T_SEARCH) snprintf(h, sizeof h, "A Play   2 Favorite   B Back");
+    hint(h);
+    { char w[120] = ""; if (tab == T_GENRES) snprintf(w, sizeof w, "%s", GENRE[genre]); else if (tab == T_COUNTRIES) snprintf(w, sizeof w, "%s", countries[country].name); else if (tab == T_SEARCH) snprintf(w, sizeof w, "\"%s\"", query);
+      if (w[0]) { char f[120]; fit(f, sizeof f, F_BOLD, 14, w, CWD - 440); text(F_BOLD, 14, f, RM - 130, 459, C_AMBER, "rm"); } }
+    pager(&page, pages);
+}
+
+static void settings_row(float y, const char *label) { rrect(LM, y, CWD, 44, 9, C_CARD); text(F_BOLD, 17, label, LM + 16, y + 22, C_TEXT, "lm"); }
+static bool row_btn(float y, const char *label, int style) { float bw = 96; bool hv = hit(RM - bw - 8, y + 6, bw, 32); rrect(RM - bw - 8, y + 6, bw, 32, 8, hv ? C_TEXT : style ? C_AMBER : C_DARK); text(F_BOLD, 15, label, RM - bw / 2 - 8, y + 22, hv || style ? C_DARK : C_TEXT, "mm"); return click(RM - bw - 8, y + 6, bw, 32); }
+static void s_settings(void)
+{
+    bool bk = false; topbar("Settings", &bk);
+    if (bk || (pressed & WPAD_BUTTON_B)) { scr = S_LIST; sfx_note(SFX_BACK); return; }
+    float y = 88;
+    settings_row(y, "Click sounds");
+    if (row_btn(y, set_clicks ? "On" : "Off", set_clicks ? 1 : 0)) { set_clicks = !set_clicks; sfx_enable(set_clicks); settings_save(); sfx_note(SFX_TOGGLE); }
+    y += 52; settings_row(y, "Menu music");
+    if (row_btn(y, set_music ? "On" : "Off", set_music ? 1 : 0)) { set_music = !set_music; settings_save(); sfx_note(SFX_TOGGLE); }
+    y += 52; settings_row(y, "Vibration");
+    if (row_btn(y, set_rumble ? "On" : "Off", set_rumble ? 1 : 0)) { set_rumble = !set_rumble; settings_save(); sfx_note(SFX_TOGGLE); }
+    y += 52; settings_row(y, "Screen size");
+    if (row_btn(y, "Adjust", 0)) { fit_px = pad_x(); fit_py = pad_y(); scr = S_FIT; sfx_note(SFX_PAGE); }
+    y += 52; settings_row(y, "About and credits");
+    if (row_btn(y, "Open", 0)) { scr = S_ABOUT; sfx_note(SFX_PAGE); }
+    y += 62;
+    text(F_SEMI, 13, "Favorites and links are saved on the SD card.", LM, y, C_DIM, "lm");
+    hint("A Select   B Back");
+}
+static void s_about(void)
+{
+    static const char *P[] = {
+        "Unofficial app. Stations come from radio-browser.info.",
+        "Playing a station from the list counts as a listen on Radio Browser.",
+        "Fonts: Pacifico, Dosis, Alfa Slab One and Nunito. Icons: Phosphor Icons. Button pictures: Xelu. Hand cursor: drmr, Wii Homebrew Cursors. Sounds: Keyboard Soundpack #1 by unicaegames.",
+        "Music: \"Electrodoodle\" by Kevin MacLeod (incompetech.com), CC BY 4.0.",
+        "Code: libogc, libfat, GRRLIB, FFmpeg (LGPL 2.1), libogg, Tremor, Opus, FreeType, libpng, zlib, jansson, Mbed TLS. Root certificates from the Mozilla CA store. The full list is in THIRD-PARTY.txt.",
+        "Version " APP_VERSION " by giggles." };
+    bool bk = false; topbar("About", &bk);
+    if (bk || (pressed & WPAD_BUTTON_B)) { scr = S_SETTINGS; sfx_note(SFX_BACK); return; }
+    float y = 100;
+    for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
+        char lines[6][80]; int n = wrap_lines(lines, 6, F_SEMI, 14, P[i], CWD);
+        for (int k = 0; k < n; k++) { text(F_SEMI, 14, lines[k], LM, y, C_TEXT, "lm"); y += 19; }
+        y += 8;
+    }
+    hint("B Back");
+}
+
+/* ------------------------------------------------------------------ HOME menu, keyboard keys, main loop */
+static void overlay(void)
+{
+    screen_fill(RGBA(10, 9, 8, 200));
+    if (exit_confirm) {
+        card(CX - 190, 150, 380, 180);
+        text(F_BOLD, 24, "Exit to the Wii Menu?", CX, 190, C_TEXT, "mm");
+        if (button(CX - 150, 250, 140, 42, "Yes", -1, true)) running = false;
+        if (button(CX + 10, 250, 140, 42, "No", -1, false)) exit_confirm = false;
+        return;
+    }
+    card(CX - 190, 130, 380, 220);
+    text(F_BOLD, 24, "HOME Menu", CX, 166, C_TEXT, "mm");
+    if (button(CX - 150, 210, 300, 42, "Back to Radio Browser", -1, true)) menu_open = false;
+    if (button(CX - 150, 266, 300, 42, "Exit to Wii Menu", -1, false)) exit_confirm = true;
+    if (kbd_seen) text(F_SEMI, 12, "Keyboard: Home opens or closes this menu, Esc goes back", CX, 332, C_DIM, "mm");
+}
+static int arrow_t[4];
+static void kbd_nav(int dir)                          /* 0 up, 1 down, 2 left, 3 right: jump the pointer to the nearest widget that way */
+{
+    int cur = reg_cur ^ 1, n = reg_n[cur], base = menu_open ? reg_base[cur] : 0;
+    float ox = px, oy = py, area = 1e9f;
+    for (int i = base; i < n; i++) { Rect *r = &reg[cur][i]; if (px >= r->x && px < r->x + r->w && py >= r->y && py < r->y + r->h && r->w * r->h < area) { area = r->w * r->h; ox = r->x + r->w / 2; oy = r->y + r->h / 2; } }
+    int bi = -1; float bs = 1e9f;
+    for (int i = base; i < n; i++) {
+        Rect *r = &reg[cur][i]; float cx = r->x + r->w / 2, cy = r->y + r->h / 2;
+        if (ox >= r->x && ox < r->x + r->w && oy >= r->y && oy < r->y + r->h) continue;
+        float along = dir == 0 ? oy - cy : dir == 1 ? cy - oy : dir == 2 ? ox - cx : cx - ox;
+        float across = dir < 2 ? fmaxf(0, fmaxf(r->x - ox, ox - (r->x + r->w))) : fmaxf(0, fmaxf(r->y - oy, oy - (r->y + r->h)));
+        if (along < 2) continue;
+        float sc = along + 2.5f * across; if (sc < bs) { bs = sc; bi = i; }
+    }
+    if (bi < 0) return;
+    Rect *r = &reg[cur][bi]; px = r->x + r->w / 2; py = r->y + r->h / 2; pvalid = true;
+    kbd_nav_on = true; nav_ir_x = last_ir_ok ? last_ir_x : -9999; nav_ir_y = last_ir_ok ? last_ir_y : -9999;
+    sfx_note(SFX_SELECT);
+}
+static void kbd_apply(void)                           /* keys that act like Wii Remote buttons */
+{
+    if (kbd_new) { kbd_new = false; say("Keyboard connected"); }
+    for (int i = 0; i < 4; i++) {
+        if (kbd_hold & ARROW_BTN[i]) { arrow_t[i]++; if ((kbd_press & ARROW_BTN[i]) || (arrow_t[i] > 18 && (arrow_t[i] - 18) % 5 == 0)) kbd_nav(i); }
+        else arrow_t[i] = 0;
+    }
+    for (int i = 0; i < kq_n; i++) {
+        u16 c = kq[i];
+        if (c == KS_Escape) pressed |= WPAD_BUTTON_B;
+        else if (c == KS_Home) pressed |= WPAD_BUTTON_HOME;
+        else if (scr == S_KEYB) continue;
+        else if (c == KS_BackSpace) pressed |= WPAD_BUTTON_B;
+        else if (c == KS_Return || c == KS_KP_Enter) { pressed |= WPAD_BUTTON_A; clickA = true; }
+        else if (c == KS_Prior) pressed |= WPAD_BUTTON_MINUS;
+        else if (c == KS_Next) pressed |= WPAD_BUTTON_PLUS;
+        else if (c == ' ' && scr == S_LIST) { if (have_now) toggle_play(); }
+        else if (c == '/' && !menu_open && scr == S_LIST) { kb_open(false); sfx_note(SFX_PAGE); kq_n = 0; return; }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    GRRLIB_Init(); GRRLIB_SetBlend(GRRLIB_BLEND_ALPHA);
+    bool sd = store_init();
+    net_locks_init();
+    sfx_init(); sfx_enable(set_clicks);
+    radio_init();
+    LWP_MutexInit(&api_mx, false);
+    api_live = LWP_CreateThread(&api_th, api_thread, NULL, NULL, 64 * 1024, 60) == 0;
+    kbd_on = KEYBOARD_Init(NULL) == 0;
+    WPAD_Init(); SYS_SetPowerCallback(on_power); SYS_SetResetCallback(on_reset); WPAD_SetPowerButtonCallback(on_wpad_power);
+    WPAD_SetDataFormat(WPAD_CHAN_0, WPAD_FMT_BTNS_ACC_IR); WPAD_SetVRes(WPAD_CHAN_0, 640, 480);
+    if (CONF_GetAspectRatio() == CONF_ASPECT_16_9) { W = 854; LM = 43; RM = 811; CX = 427; }
+    fit_apply(pad_x(), pad_y()); apply_view();
+    FT_Init_FreeType(&ft);
+    FT_New_Memory_Face(ft, Pacifico_Regular_ttf, Pacifico_Regular_ttf_size, 0, &faces[F_LOGO]);
+    FT_New_Memory_Face(ft, Nunito_Bold_ttf, Nunito_Bold_ttf_size, 0, &faces[F_BOLD]);
+    FT_New_Memory_Face(ft, Nunito_SemiBold_ttf, Nunito_SemiBold_ttf_size, 0, &faces[F_SEMI]);
+    FT_New_Memory_Face(ft, Dosis_ttf, Dosis_ttf_size, 0, &faces[F_WII]);
+    FT_New_Memory_Face(ft, AlfaSlabOne_ttf, AlfaSlabOne_ttf_size, 0, &faces[F_FOUR]);
+    FT_Fixed weight = 700 << 16; FT_Set_Var_Design_Coordinates(faces[F_WII], 1, &weight);
+    T_cursor = ld(cursor_png); if (T_cursor) GRRLIB_SetHandle(T_cursor, 24, 30);   /* turn about the fingertip */
+    IC[I_SEARCH] = ld(ph_magnifying_glass_png); IC[I_BACK] = ld(ph_arrow_left_png); IC[I_REFRESH] = ld(ph_arrow_clockwise_png); IC[I_GEAR] = ld(ph_gear_png);
+    IC[I_INFO] = ld(ph_info_png); IC[I_WARN] = ld(ph_warning_circle_png); IC[I_WIFI] = ld(ph_wifi_slash_png); IC[I_HOUR] = ld(ph_hourglass_png);
+    IC[I_BKSP] = ld(ph_backspace_png); IC[I_SHIFT] = ld(ph_arrow_fat_up_png); IC[I_X] = ld(ph_x_circle_png); IC[I_PLAY] = ld(ph_play_png); IC[I_STOP] = ld(ph_stop_png);
+    IC[I_PREV] = ld(ph_skip_back_png); IC[I_NEXT] = ld(ph_skip_forward_png); IC[I_STAR] = ld(ph_star_png); IC[I_VOL] = ld(ph_speaker_high_png);
+    IC[I_RADIO] = ld(ph_radio_png); IC[I_TRASH] = ld(ph_trash_png); IC[I_PLUS] = ld(ph_plus_png); IC[I_LEFT] = ld(ph_caret_left_png); IC[I_RIGHT] = ld(ph_caret_right_png); IC[I_MINUS] = ld(ph_minus_png);
+    WGL[G_A] = ld(wii_a_l_png); WGL[G_B] = ld(wii_b_l_png); WGL[G_ONE] = ld(wii_1_l_png); WGL[G_TWO] = ld(wii_2_l_png); WGL[G_PLUS] = ld(wii_plus_l_png); WGL[G_MINUS] = ld(wii_minus_l_png); WGL[G_HOME] = ld(wii_home_l_png); WGL[G_DPAD] = ld(wii_dpad_l_png);
+    WGL[G_UP] = ld(wii_up_l_png); WGL[G_DOWN] = ld(wii_down_l_png); WGL[G_LEFT] = ld(wii_left_l_png); WGL[G_RIGHT] = ld(wii_right_l_png);
+    if (!sd) say("No SD card: favorites will not be saved");
+    load_tab();
+    while (running) {
+        read_input(); kbd_apply();
+        if (ntc > MAXT - 60) tcache_purge();
+        if (pressed & WPAD_BUTTON_HOME) { if (menu_open && !exit_confirm) menu_open = false; else { menu_open = true; exit_confirm = false; } }
+        screen_fill(C_BG);
+        bool modal = menu_open; bool saveA = clickA; u32 saveP = pressed;
+        if (modal) { clickA = false; pressed = 0; }
+        api_collect();
+        { RadioInfo ri; radio_info(&ri); music_want(set_music && (ri.state == R_IDLE || ri.state == R_FAILED)); }
+        radio_tick();
+        if (have_now && !now.uuid[0]) {               /* a new link takes the name the station gives itself */
+            RadioInfo ri; radio_info(&ri);
+            if (ri.state == R_PLAYING && ri.name[0]) { link_rename(now.url, ri.name); for (int i = 0; i < nlinks; i++) if (!strcmp(links[i].url, now.url)) now = links[i]; }
+        }
+        switch (scr) {
+        case S_LIST: s_list(); break; case S_KEYB: s_keyb(); break;
+        case S_SETTINGS: s_settings(); break; case S_ABOUT: s_about(); break; case S_FIT: s_fit(); break;
+        }
+        if (modal) { reg_base[reg_cur] = reg_n[reg_cur]; clickA = saveA; pressed = saveP & ~WPAD_BUTTON_HOME; overlay(); if (pressed & WPAD_BUTTON_B) { if (exit_confirm) exit_confirm = false; else menu_open = false; } }
+        if (sfx_kind >= 0 && set_clicks) sfx_play(sfx_kind);
+        sfx_kind = -1; sfx_explicit = false;
+        if (scr != last_scr) { if (last_scr >= 0) fade_t = 7; last_scr = scr; }
+        if (fade_t > 0) { fade_t--; screen_fill((C_BG & 0xFFFFFF00) | (u32)(fade_t * fade_t * 255 / 49)); }
+        if (toast_t > 0) {
+            toast_t--; float w = tw(F_BOLD, 14, toast) + 36, in = toast_t > 140 ? (toast_t - 140) * 4.0f : toast_t < 8 ? (8 - toast_t) * 5.0f : 0;
+            rrect(CX - w / 2, 400 + in, w, 32, 8, C_TEXT); text(F_BOLD, 14, toast, CX, 416 + in, C_DARK, "mm");
+        }
+        /* a short buzz when the pointer reaches a new button */
+        if (hover_key && hover_key != last_hover && set_rumble && last_ir_ok && !kbd_nav_on) rumble_t = 4;
+        last_hover = hover_key;
+        WPAD_Rumble(WPAD_CHAN_0, rumble_t > 0); if (rumble_t > 0) rumble_t--;
+        if (app_t < 30) screen_fill(RGBA(0, 0, 0, 255 - app_t * 255 / 30));
+        app_t++;
+        if (T_cursor && !kbd_nav_on) {      /* the hand: the fingertip is the hot spot and the hand turns around it */
+            float th = pang * 3.14159265f / 180.0f, cs = cosf(th), sn = sinf(th);
+            float tx = floorf(X(px)), ty = floorf(py);
+            float cx = tx + 9 * cs - 26 * sn, cy = ty + 9 * sn + 26 * cs;
+            GRRLIB_DrawImg(cx - 21, cy - 27, T_cursor, pang, 1, 1, RGBA(60, 0, 0, 80));
+            GRRLIB_DrawImg(cx - 24, cy - 30, T_cursor, pang, 1, 1, RGBA(255, 255, 255, 255));
+        }
+        GRRLIB_Render();
+    }
+    WPAD_Rumble(WPAD_CHAN_0, 0);
+    music_want(false);
+    radio_shutdown(); audio_shutdown();
+    api_quit = true; net_cancel = 1;
+    for (int i = 0; i < 300 && api_live && api_busy; i++) usleep(10000);     /* up to 3 seconds for background work to stop */
+    WPAD_Shutdown();        /* no more remote input may arrive while memory is being freed */
+    /* KEYBOARD_Deinit is not called: it waits for the keyboard thread, which sits in a blocking USB read until a key is pressed. */
+    GRRLIB_Exit();
+    SYS_ResetSystem(exit_kind ? SYS_POWEROFF : SYS_RETURNTOMENU, 0, 0);
+    return 0;
+}
