@@ -103,7 +103,7 @@ static int setup_inner(char *err, size_t errlen)
 
 /* ---- connection: plain socket, optionally wrapped in TLS ---- */
 #define RA_SZ 32768
-typedef struct { s32 fd; bool tls; mbedtls_ssl_context ssl; u8 rb[4096]; int rpos, rlen; u8 *ra; int rapos, ralen; } Conn;   /* ra: read-ahead, so TLS does not cost two IOS calls per few bytes */
+typedef struct { s32 fd; bool tls; mbedtls_ssl_context ssl; u8 rb[4096]; int rpos, rlen; u8 *ra; int rapos, ralen; u64 deadline; } Conn;   /* ra: read-ahead, so TLS does not cost two IOS calls per few bytes */
 
 static int bio_send2(void *ctx, const unsigned char *buf, size_t len)
 {
@@ -132,7 +132,7 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len, uint32_t timeout)
 volatile int net_cancel = 0;
 static int raw_read(Conn *c, u8 *buf, size_t n)       /* >0 bytes, 0 = closed, <0 error */
 {
-    if (net_cancel) return -1;
+    if (net_cancel || (c->deadline && gettime() > c->deadline)) return -1;
     if (c->tls) {
         for (;;) {
             int r = mbedtls_ssl_read(&c->ssl, buf, n);
@@ -292,7 +292,7 @@ int http_do(HttpReq *q)     /* one request at a time; radio streams use net_stre
     LWP_MutexLock(net_mx);
     open_failed = false;
     int r = http_do_inner(q);
-    if (r == -102 || r == -103 || r == -104) {
+    if (!q->quick && (r == -102 || r == -103 || r == -104)) {   /* a dead logo address must not restart the network */
         bool plain_get = !q->method || !strcmp(q->method, "GET");
         bool cert = q->err && (!strncmp(q->err, "Certificate", 11) || !strncmp(q->err, "The Wii clock", 13));
         if (!cert && !net_cancel && (open_failed || (plain_get && q->status == 0))) {     /* nothing reached the server, so trying again is safe */
@@ -323,6 +323,7 @@ static int http_do_inner(HttpReq *q)
         Conn *c = calloc(1, sizeof *c); if (!c) { if (bf) fclose(bf); snprintf(err, errlen, "Out of memory"); return -601; }
         int rc = conn_open(c, host, port, tls, err, errlen);
         if (rc) { open_failed = true; free(c); if (bf) fclose(bf); return rc; }
+        if (q->quick) c->deadline = gettime() + secs_to_ticks(8);
         int rl = snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: RadioBrowser4Wii/" APP_VERSION " (Nintendo Wii homebrew)\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
                           q->method ? q->method : "GET", path, host);
         if (q->auth && same_host) rl += snprintf(req + rl, sizeof req - rl, "Authorization: %s\r\n", q->auth);

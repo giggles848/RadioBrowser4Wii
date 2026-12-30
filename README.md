@@ -6,6 +6,7 @@ Internet radio for the Wii, using stations from [Radio Browser](https://www.radi
 
 - Popular and top voted stations, genres, countries and search.
 - Favorites and your own stream links.
+- Shows the station logo when there is one.
 - Shows the song title when the station sends one.
 - Menu music, which you can turn off.
 - Wii Remote or USB keyboard.

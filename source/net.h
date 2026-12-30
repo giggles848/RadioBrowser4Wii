@@ -15,6 +15,7 @@ typedef struct {
     const u8 *body; size_t body_len; const char *body_path;  /* a memory body or a file on the SD card */
     size_t max_bytes; const char *save_path;                 /* answer to memory (max_bytes) or straight to a file */
     net_progress_fn prog; u8 **out; size_t *outlen;
+    bool quick;                  /* for extras such as logos: one try, and give up after a few seconds */
     bool keep_error_body; int status; char *err; size_t errlen;
 } HttpReq;
 int http_do(HttpReq *q);

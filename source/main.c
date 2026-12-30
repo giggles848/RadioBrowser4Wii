@@ -26,6 +26,7 @@
 #include "api.h"
 #include "radio.h"
 #include "music.h"
+#include "icon.h"
 
 #define RGB(r, g, b) RGBA(r, g, b, 255)
 #define C_BG     RGB(7, 9, 13)          /* behind the panels */
@@ -37,7 +38,7 @@
 #define C_DIM    RGB(160, 172, 192)
 #define C_ACC    RGB(62, 166, 255)      /* highlights */
 #define C_LOGO   RGB(236, 178, 66)      /* the name on the About screen */
-#define C_RED    RGB(214, 62, 46)       /* on air and errors */
+#define C_RED    RGB(214, 62, 46)       /* errors */
 
 static float W = 640, OFX = 0;
 static float LM = 32, RM = 608, CX = 320;
@@ -150,6 +151,10 @@ static char *got_body; static char got_err[160];
 static char click_uuid[40];
 static char servers[12][64]; static int nservers, server_i; static bool listed;
 
+/* The logo of the station that is playing: asked for by the main loop, fetched and unpacked in the background. */
+static char logo_url[256]; static volatile int logo_want_n, logo_got_n; static bool logo_got_ok;
+static unsigned char logo_px[ICON_SIDE * ICON_SIDE * 4];
+
 static void pick_servers(void)                        /* the service asks apps to spread their requests over its servers */
 {
     u8 *body = NULL; size_t n; char err[120];
@@ -169,11 +174,29 @@ static void pick_servers(void)                        /* the service asks apps t
 }
 static void *api_thread(void *arg)
 {
-    (void)arg; int done = 0;
+    (void)arg; int done = 0, logo_done = 0;
+    static unsigned char px_new[ICON_SIDE * ICON_SIDE * 4];
     while (!api_quit) {
         LWP_MutexLock(api_mx);
         Req r = want_req; int n = want_n; char click[40]; memcpy(click, click_uuid, sizeof click); click_uuid[0] = 0;
+        char pic_url[256]; int pic_n = logo_want_n; memcpy(pic_url, logo_url, sizeof pic_url);
         LWP_MutexUnlock(api_mx);
+        if (n == done && !click[0] && pic_n != logo_done) {          /* lists go first, a logo can wait */
+            logo_done = pic_n;
+            api_busy = true;
+            char err[120]; u8 *pic = NULL; size_t len = 0; bool ok = false;
+            if (pic_url[0] && net_setup(err, sizeof err) == 0) {
+                HttpReq q; memset(&q, 0, sizeof q); q.method = "GET"; q.url = pic_url; q.max_bytes = 512 * 1024; q.out = &pic; q.outlen = &len; q.err = err; q.errlen = sizeof err; q.quick = true;
+                ok = http_do(&q) == 0 && icon_decode(pic, len, px_new);
+            }
+            free(pic);
+            LWP_MutexLock(api_mx);
+            if (ok) memcpy(logo_px, px_new, sizeof logo_px);
+            logo_got_ok = ok; logo_got_n = pic_n;
+            LWP_MutexUnlock(api_mx);
+            api_busy = false;
+            continue;
+        }
         if (n == done && !click[0]) { usleep(30000); continue; }
         api_busy = true;
         char err[160] = ""; u8 *body = NULL; size_t len = 0;
@@ -243,6 +266,30 @@ static void load_tab(void)                            /* fetches whatever the op
     else if (tab == T_GENRES && genre >= 0) ask(Q_TAG, GENRE[genre]);
     else if (tab == T_COUNTRIES) { if (country >= 0) ask(Q_COUNTRY, countries[country].code); else if (!ncountries) ask(Q_COUNTRIES, NULL); }
     else if (tab == T_SEARCH) ask(query_kind, query);
+}
+
+static GRRLIB_texImg *T_logo; static bool logo_ready;
+static void logo_update(void)                         /* once a frame */
+{
+    static char asked[256]; static int seen;
+    const char *want = have_now ? now.icon : "";
+    if (strcmp(want, asked)) {
+        snprintf(asked, sizeof asked, "%s", want); logo_ready = false;
+        LWP_MutexLock(api_mx); memcpy(logo_url, asked, sizeof logo_url); logo_want_n++; LWP_MutexUnlock(api_mx);
+    }
+    if (logo_got_n == seen) return;
+    LWP_MutexLock(api_mx);
+    seen = logo_got_n;
+    if (seen == logo_want_n && logo_got_ok) {
+        if (!T_logo) T_logo = GRRLIB_CreateEmptyTexture(ICON_SIDE, ICON_SIDE);
+        if (T_logo) {
+            for (int y = 0; y < ICON_SIDE; y++)
+                for (int x = 0; x < ICON_SIDE; x++) { const unsigned char *p = logo_px + (y * ICON_SIDE + x) * 4; GRRLIB_SetPixelTotexImg(x, y, T_logo, RGBA(p[0], p[1], p[2], p[3])); }
+            GRRLIB_FlushTex(T_logo); GX_InvalidateTexAll();
+            logo_ready = true;
+        }
+    }
+    LWP_MutexUnlock(api_mx);
 }
 
 static void play_current(void)
@@ -491,9 +538,14 @@ static void rail(void)
     time_t now_s = time(NULL); struct tm *tmv = localtime(&now_s);
     if (tmv) {
         char t[12]; int h = tmv->tm_hour % 12;
-        if (clock_24h()) snprintf(t, sizeof t, "%d:%02d", tmv->tm_hour, tmv->tm_min);
-        else snprintf(t, sizeof t, "%d:%02d", h ? h : 12, tmv->tm_min);
-        text(F_BOLD, 18, t, x + w / 2, TOP_Y + 14, C_TEXT, "mm");
+        if (clock_24h()) { snprintf(t, sizeof t, "%d:%02d", tmv->tm_hour, tmv->tm_min); text(F_BOLD, 18, t, x + w / 2, TOP_Y + 14, C_TEXT, "mm"); }
+        else {
+            const char *half = tmv->tm_hour < 12 ? "AM" : "PM";
+            snprintf(t, sizeof t, "%d:%02d", h ? h : 12, tmv->tm_min);
+            float tx = x + (w - tw(F_BOLD, 17, t) - 2 - tw(F_BOLD, 11, half)) / 2;
+            text(F_BOLD, 17, t, tx, TOP_Y + 14, C_TEXT, "lm");
+            text(F_BOLD, 11, half, tx + tw(F_BOLD, 17, t) + 2, TOP_Y + 16, C_DIM, "lm");
+        }
     }
     float b = w - 8, bx = x + 4;
     if (icon_btn(bx, TOP_Y + 50, b, 52, 24, I_RADIO, 28, tab != T_FAVS ? C_BTN : 0) && tab == T_FAVS) set_tab(T_POPULAR);
@@ -525,7 +577,7 @@ static void now_card(void)
 {
     float x = list_x() + list_w() + 12, w = RM - x, cx = x + w / 2, y = TOP_Y, room = w - 24;
     rrect(x, y, w, PANE_H, 14, C_CARD);
-    rrect(cx - 52, y + 18, 104, 104, 12, C_SEL);
+    rrect(cx - 52, y + 18, 104, 104, 12, have_now && logo_ready ? C_TEXT : C_SEL);   /* many logos are dark, so they sit on a light tile */
     if (!have_now) {
         icon_c(I_RADIO, cx, y + 70, 52, C_TEXT, 0);
         text(F_BOLD, 22, "Nothing playing", cx, y + 170, C_TEXT, "mm");
@@ -535,31 +587,27 @@ static void now_card(void)
     RadioInfo ri; radio_info(&ri);
     bool active = ri.state != R_IDLE && ri.state != R_FAILED;
     char f[140], ini[8]; initials(now.name, ini);
-    if (ini[0]) text(F_BOLD, strlen(ini) > 3 ? 30 : 38, ini, cx, y + 70, C_TEXT, "mm"); else icon_c(I_RADIO, cx, y + 70, 52, C_TEXT, 0);
+    if (logo_ready) GRRLIB_DrawImg(floorf(X(cx)) - ICON_SIDE / 2, y + 22, T_logo, 0, 1, 1, RGBA(255, 255, 255, 255));
+    else if (ini[0]) text(F_BOLD, strlen(ini) > 3 ? 30 : 38, ini, cx, y + 70, C_TEXT, "mm"); else icon_c(I_RADIO, cx, y + 70, 52, C_TEXT, 0);
     if (icon_btn(x + w - 48, y + 8, 40, 40, 10, I_STAR, 22, fav_find(&now) >= 0 ? C_ACC : C_BTN)) favorite(&now);
 
     char l[2][80]; int n = 0;
     const char *dash = ri.state == R_PLAYING ? strstr(ri.title, " - ") : NULL;
     bool has_song = ri.state == R_PLAYING && ri.title[0];
-    if (has_song) { fit(f, sizeof f, F_BOLD, 16, now.name, room); text(F_BOLD, 16, f, cx, y + 146, C_ACC, "mm"); }
     if (dash && dash > ri.title && dash[3]) {          /* "Band - Song": the song large, the band under it */
         char band_name[128]; snprintf(band_name, sizeof band_name, "%.*s", (int)(dash - ri.title), ri.title);
-        fit(f, sizeof f, F_BOLD, 22, dash + 3, room); text(F_BOLD, 22, f, cx, y + 180, C_TEXT, "mm");
-        fit(f, sizeof f, F_SEMI, 19, band_name, room); text(F_SEMI, 19, f, cx, y + 210, C_DIM, "mm");
+        fit(f, sizeof f, F_BOLD, 22, dash + 3, room); text(F_BOLD, 22, f, cx, y + 182,   /* the pair sits midway between the logo and the buttons */ C_TEXT, "mm");
+        fit(f, sizeof f, F_SEMI, 19, band_name, room); text(F_SEMI, 19, f, cx, y + 212, C_DIM, "mm");
     } else if (has_song) {
         n = wrap_lines(l, 2, F_BOLD, 18, ri.title, room);
-        for (int i = 0; i < n; i++) { fit(f, sizeof f, F_BOLD, 18, l[i], room); text(F_BOLD, 18, f, cx, y + 178 + i * 24, C_TEXT, "mm"); }
+        for (int i = 0; i < n; i++) { fit(f, sizeof f, F_BOLD, 18, l[i], room); text(F_BOLD, 18, f, cx, y + 197 - (n - 1) * 12 + i * 24, C_TEXT, "mm"); }
     } else {
         char pl[420]; place_line(&now, pl, sizeof pl);
-        fit(f, sizeof f, F_BOLD, 22, now.name, room); text(F_BOLD, 22, f, cx, y + 162, C_TEXT, "mm");
-        fit(f, sizeof f, F_SEMI, 14, pl, room); text(F_SEMI, 14, f, cx, y + 190, C_DIM, "mm");
+        float top = y + (ri.state == R_PLAYING ? 183 : 162);      /* room is left below for a status line */
+        fit(f, sizeof f, F_BOLD, 22, now.name, room); text(F_BOLD, 22, f, cx, top, C_TEXT, "mm");
+        fit(f, sizeof f, F_SEMI, 14, pl, room); text(F_SEMI, 14, f, cx, top + 28, C_DIM, "mm");
     }
-    if (ri.state == R_PLAYING) {
-        int sec = audio_seconds(); char st[32];
-        snprintf(st, sizeof st, "On air  %d:%02d", sec / 60, sec % 60);
-        float sw = tw(F_SEMI, 13, st);
-        circ(cx - sw / 2 - 8, y + 240, 4, C_RED); text(F_SEMI, 13, st, cx + 4, y + 240, C_DIM, "mm");
-    } else if (ri.state == R_CONNECTING || ri.state == R_BUFFERING) {
+    if (ri.state == R_CONNECTING || ri.state == R_BUFFERING) {
         char m[40]; if (ri.state == R_BUFFERING) snprintf(m, sizeof m, "Buffering %d%%", ri.buffered); else snprintf(m, sizeof m, "Connecting");
         float mw = tw(F_SEMI, 15, m);
         spinner(cx - mw / 2 - 14, y + 232, 9, C_ACC, C_CARD); text(F_SEMI, 15, m, cx + 6, y + 232, C_TEXT, "mm");
@@ -567,7 +615,7 @@ static void now_card(void)
         text(F_BOLD, 14, "Could not play this station", cx, y + 218, C_RED, "mm");
         n = wrap_lines(l, 2, F_SEMI, 12, ri.error, room);
         for (int i = 0; i < n; i++) { fit(f, sizeof f, F_SEMI, 12, l[i], room); text(F_SEMI, 12, f, cx, y + 236 + i * 16, C_TEXT, "mm"); }
-    } else text(F_SEMI, 15, "Stopped", cx, y + 236, C_DIM, "mm");
+    } else if (ri.state != R_PLAYING) text(F_SEMI, 15, "Stopped", cx, y + 236, C_DIM, "mm");
 
     float cy = y + 304, gap = W > 700 ? 104 : 88;
     if (icon_btn(cx - gap - 28, cy - 28, 56, 56, 28, I_PREV, 30, 0)) step_station(-1);
@@ -754,7 +802,7 @@ static void s_about(void)
         "Playing a station from the list counts as a listen on Radio Browser.",
         "Fonts: Pacifico, Dosis, Alfa Slab One and Nunito. Icons: Phosphor Icons. Button pictures: Xelu. Hand cursor: drmr, Wii Homebrew Cursors. Sounds: Keyboard Soundpack #1 by unicaegames.",
         "Music: \"Vibing Over Venus\" by Kevin MacLeod (incompetech.com). CC BY 4.0, creativecommons.org/licenses/by/4.0. Converted to Ogg and made louder.",
-        "Code: libogc, libfat, GRRLIB, FFmpeg (LGPL 2.1), libogg, Tremor, Opus, FreeType, libpng, zlib, jansson, Mbed TLS. Root certificates from the Mozilla CA store. The full list is in THIRD-PARTY.txt.",
+        "Code: libogc, libfat, GRRLIB, FFmpeg (LGPL 2.1), libogg, Tremor, Opus, FreeType, libpng, libjpeg-turbo, zlib, jansson, Mbed TLS. Root certificates from the Mozilla CA store. The full list is in THIRD-PARTY.txt.",
         "Version " APP_VERSION " by giggles." };
     bool bk = false; topbar("About", &bk);
     logo(RM - 262, 38, 24);
@@ -868,6 +916,7 @@ int main(int argc, char **argv)
         api_collect();
         { RadioInfo ri; radio_info(&ri); music_want(set_music && (ri.state == R_IDLE || ri.state == R_FAILED)); }
         radio_tick();
+        logo_update();
         if (have_now && !now.uuid[0]) {               /* a new link takes the name the station gives itself */
             RadioInfo ri; radio_info(&ri);
             if (ri.state == R_PLAYING && ri.name[0]) { link_rename(now.url, ri.name); for (int i = 0; i < nlinks; i++) if (!strcmp(links[i].url, now.url)) now = links[i]; }
