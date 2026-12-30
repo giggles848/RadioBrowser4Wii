@@ -345,7 +345,7 @@ static bool button(float x, float y, float w, float h, const char *label, int ic
 static float button_w(const char *label, bool ic) { return tw(F_BOLD, 15, label) + 28 + (ic ? 24 : 0); }
 static void band(float y, float h, u32 c) { GRRLIB_Rectangle(-mx - 4, y, W + 2 * mx + 8, h, c, true); }
 static void footer(void) { band(442, 42 + my, C_DARK); }
-static void hint(const char *l) { footer(); keyrun(l, LM, 459, 14, C_TEXT, "lm"); }
+static void hint(const char *l) { footer(); keyrun(l, CX, 459, 14, C_TEXT, "mm"); }
 /* Leftmost and rightmost lit pixel of a string, measured from where the string starts. */
 static void ink(int f, int sz, const char *s, int *left, int *right)
 {
@@ -377,7 +377,6 @@ static void topbar(const char *title, bool *back)
 {
     bool b = button(LM, 18, 40, 40, "", I_BACK, false);
     text(F_BOLD, 24, title, LM + 54, 38, C_TEXT, "lm");
-    rrect(LM, 68, CWD, 2, 0, C_ACC);
     if (back) *back = b;
 }
 static void spinner(float cx, float cy, float r, u32 col, u32 bg)
@@ -468,20 +467,20 @@ static void s_keyb(void)
         else if (c == KS_Return || c == KS_KP_Enter) { kb_finish(); return; }
         else if (c >= 32 && c < 127 && !(kb_url && c == ' ')) kb_add((char)c);
     }
-    if (kb_url) text(F_SEMI, 14, "Type a stream or playlist address.", LM, 92, C_TEXT, "lm");
-    else {
+    if (!kb_url) {
         static const char *SM[3] = { "Name", "Genre", "State" }; static const int SK[3] = { Q_NAME, Q_TAG, Q_REGION };
-        float x = LM; text(F_SEMI, 14, "Search by", x, 92, C_TEXT, "lm"); x += tw(F_SEMI, 14, "Search by") + 12;
+        float all = tw(F_SEMI, 14, "Search by") + 12 - 8; for (int i = 0; i < 3; i++) all += button_w(SM[i], false) + 8;
+        float x = CX - all / 2; text(F_SEMI, 14, "Search by", x, 92, C_TEXT, "lm"); x += tw(F_SEMI, 14, "Search by") + 12;
         for (int i = 0; i < 3; i++) { float w = button_w(SM[i], false); if (button(x, 78, w, 30, SM[i], -1, query_kind == SK[i])) { query_kind = SK[i]; sfx_note(SFX_TOGGLE); } x += w + 8; }
     }
     rrect(LM, 148, CWD, 3, 0, C_TEXT);
     char shown[210], t[210]; snprintf(shown, sizeof shown, "%s%s", kb_buf, (app_t / 30) % 2 ? "|" : " ");
-    tail_fit(t, sizeof t, F_BOLD, 20, shown, CWD); text(F_BOLD, 20, t, LM, 130, C_TEXT, "lm");
+    tail_fit(t, sizeof t, F_BOLD, 20, shown, CWD); text(F_BOLD, 20, t, CX, 130, C_TEXT, "mm");
     bool phys_shift = kbd_shift_down();
     float gap = 7, kw = (CWD - 9 * gap) / 10, kh = 34, y0 = 170;
     for (int r = 0; r < 5; r++) {
         const char *row = r == 4 && kb_url ? "-_.:/?=&%~" : KR[r];
-        float off = r == 2 ? kw * 0.5f : r == 3 ? kw * 1.0f : r == 4 && !kb_url ? kw * 2.5f : 0;
+        float off = (10 - (int)strlen(row)) * (kw + gap) / 2;      /* every row of keys is centered */
         for (int c = 0; row[c]; c++) {
             float x = LM + off + c * (kw + gap), y = y0 + r * 41; bool hv = hit(x, y, kw, kh), lk = kbd_lit_ch(row[c]);
             char ch[2] = { row[c], 0 }; if ((kb_shift || phys_shift) && isalpha((unsigned char)ch[0])) ch[0] = (char)toupper((unsigned char)ch[0]);
@@ -490,20 +489,22 @@ static void s_keyb(void)
             if (click(x, y, kw, kh)) kb_add(ch[0]);
         }
     }
-    float y = y0 + 5 * 41 + 4, x = LM;
+    float y = y0 + 5 * 41 + 4, x = CX - (kb_url ? 100 + 8 + 112 + 8 + 130 : 100 + 8 + 140 + 8 + 112 + 8 + 130) / 2;
     if (button(x, y, 100, 36, "Shift", I_SHIFT, kb_shift || phys_shift)) kb_shift = !kb_shift; x += 108;
     if (!kb_url) { if (button(x, y, 140, 36, "Space", -1, kbd_lit_sym(' ', 0))) kb_add(' '); x += 148; }
     if (button(x, y, 112, 36, "Delete", I_BKSP, kbd_lit_sym(KS_BackSpace, 0)) || (pressed & WPAD_BUTTON_MINUS)) kb_del();
-    { const char *l = kb_url ? "Add" : "Search"; if (button(RM - 130, y, 130, 36, l, kb_url ? I_PLUS : I_SEARCH, true) || (pressed & WPAD_BUTTON_PLUS)) kb_finish(); }
+    x += 120;
+    { const char *l = kb_url ? "Add" : "Search"; if (button(x, y, 130, 36, l, kb_url ? I_PLUS : I_SEARCH, true) || (pressed & WPAD_BUTTON_PLUS)) kb_finish(); }
     hint(kbd_seen ? "Type on the keyboard   Enter Done   Esc Cancel" : "A Type   - Delete   + Done   B Cancel");
 }
 
 /* ------------------------------------------------------------------ main screen: side rail, station list, now playing card, bottom bar */
 #define TOP_Y 16
 #define PANE_H 362
-#define ROW_Y (TOP_Y + 36)
-#define ROW_H 50
-#define ROW_STEP 54
+static float row_y0, row_h, row_step;          /* set each frame by the list, to sit in the middle of its panel */
+#define ROW_Y row_y0
+#define ROW_H row_h
+#define ROW_STEP row_step
 #define PER_PAGE 6
 
 static void toggle_play(void)
@@ -548,10 +549,10 @@ static void rail(void)
         }
     }
     float b = w - 8, bx = x + 4;
-    if (icon_btn(bx, TOP_Y + 50, b, 52, 24, I_RADIO, 28, tab != T_FAVS ? C_BTN : 0) && tab == T_FAVS) set_tab(T_POPULAR);
-    if (icon_btn(bx, TOP_Y + 130, b, 52, 24, I_STAR, 28, tab == T_FAVS ? C_BTN : 0)) set_tab(T_FAVS);
-    if (icon_btn(bx, TOP_Y + 210, b, 52, 24, I_SEARCH, 28, 0) || (pressed & WPAD_BUTTON_1)) { kb_open(false); sfx_note(SFX_PAGE); }
-    if (icon_btn(bx, TOP_Y + 290, b, 52, 24, I_GEAR, 28, 0)) { scr = S_SETTINGS; sfx_note(SFX_PAGE); }
+    if (icon_btn(bx, TOP_Y + 54, b, 52, 24, I_RADIO, 28, tab != T_FAVS ? C_BTN : 0) && tab == T_FAVS) set_tab(T_POPULAR);
+    if (icon_btn(bx, TOP_Y + 139, b, 52, 24, I_STAR, 28, tab == T_FAVS ? C_BTN : 0)) set_tab(T_FAVS);
+    if (icon_btn(bx, TOP_Y + 225, b, 52, 24, I_SEARCH, 28, 0) || (pressed & WPAD_BUTTON_1)) { kb_open(false); sfx_note(SFX_PAGE); }
+    if (icon_btn(bx, TOP_Y + 310, b, 52, 24, I_GEAR, 28, 0)) { scr = S_SETTINGS; sfx_note(SFX_PAGE); }
 }
 
 /* What goes on the square tile: a short call sign such as 93Q as it is, otherwise the first letter of up to three words. */
@@ -577,13 +578,13 @@ static void now_card(void)
 {
     float x = list_x() + list_w() + 12, w = RM - x, cx = x + w / 2, y = TOP_Y, room = w - 24;
     rrect(x, y, w, PANE_H, 14, C_CARD);
-    rrect(cx - 52, y + 18, 104, 104, 12, have_now && logo_ready ? C_TEXT : C_SEL);   /* many logos are dark, so they sit on a light tile */
-    if (!have_now) {
-        icon_c(I_RADIO, cx, y + 70, 52, C_TEXT, 0);
-        text(F_BOLD, 22, "Nothing playing", cx, y + 170, C_TEXT, "mm");
-        text(F_SEMI, 15, "Pick a station from the list.", cx, y + 200, C_DIM, "mm");
+    if (!have_now) {                                    /* the tile and its caption sit in the middle of the card */
+        rrect(cx - 52, y + 102, 104, 104, 12, C_SEL);
+        icon_c(I_RADIO, cx, y + 154, 52, C_TEXT, 0);
+        text(F_BOLD, 22, "Nothing playing", cx, y + 244, C_TEXT, "mm");
         return;
     }
+    rrect(cx - 52, y + 18, 104, 104, 12, logo_ready ? C_TEXT : C_SEL);   /* many logos are dark, so they sit on a light tile */
     RadioInfo ri; radio_info(&ri);
     bool active = ri.state != R_IDLE && ri.state != R_FAILED;
     char f[140], ini[8]; initials(now.name, ini);
@@ -596,28 +597,28 @@ static void now_card(void)
     bool has_song = ri.state == R_PLAYING && ri.title[0];
     if (dash && dash > ri.title && dash[3]) {          /* "Band - Song": the song large, the band under it */
         char band_name[128]; snprintf(band_name, sizeof band_name, "%.*s", (int)(dash - ri.title), ri.title);
-        fit(f, sizeof f, F_BOLD, 22, dash + 3, room); text(F_BOLD, 22, f, cx, y + 182,   /* the pair sits midway between the logo and the buttons */ C_TEXT, "mm");
-        fit(f, sizeof f, F_SEMI, 19, band_name, room); text(F_SEMI, 19, f, cx, y + 212, C_DIM, "mm");
+        fit(f, sizeof f, F_BOLD, 22, dash + 3, room); text(F_BOLD, 22, f, cx, y + 186,   /* the pair sits midway between the logo and the buttons */ C_TEXT, "mm");
+        fit(f, sizeof f, F_SEMI, 19, band_name, room); text(F_SEMI, 19, f, cx, y + 216, C_DIM, "mm");
     } else if (has_song) {
         n = wrap_lines(l, 2, F_BOLD, 18, ri.title, room);
-        for (int i = 0; i < n; i++) { fit(f, sizeof f, F_BOLD, 18, l[i], room); text(F_BOLD, 18, f, cx, y + 197 - (n - 1) * 12 + i * 24, C_TEXT, "mm"); }
+        for (int i = 0; i < n; i++) { fit(f, sizeof f, F_BOLD, 18, l[i], room); text(F_BOLD, 18, f, cx, y + 201 - (n - 1) * 12 + i * 24, C_TEXT, "mm"); }
     } else {
         char pl[420]; place_line(&now, pl, sizeof pl);
-        float top = y + (ri.state == R_PLAYING ? 183 : 162);      /* room is left below for a status line */
+        float top = y + (ri.state == R_PLAYING ? 187 : ri.state == R_FAILED ? 166 : 172);      /* room is left below for a status line */
         fit(f, sizeof f, F_BOLD, 22, now.name, room); text(F_BOLD, 22, f, cx, top, C_TEXT, "mm");
-        fit(f, sizeof f, F_SEMI, 14, pl, room); text(F_SEMI, 14, f, cx, top + 28, C_DIM, "mm");
+        fit(f, sizeof f, F_SEMI, 14, pl, room); text(F_SEMI, 14, f, cx, top + 27, C_DIM, "mm");
     }
     if (ri.state == R_CONNECTING || ri.state == R_BUFFERING) {
         char m[40]; if (ri.state == R_BUFFERING) snprintf(m, sizeof m, "Buffering %d%%", ri.buffered); else snprintf(m, sizeof m, "Connecting");
         float mw = tw(F_SEMI, 15, m);
-        spinner(cx - mw / 2 - 14, y + 232, 9, C_ACC, C_CARD); text(F_SEMI, 15, m, cx + 6, y + 232, C_TEXT, "mm");
+        spinner(cx - mw / 2 - 14, y + 240, 9, C_ACC, C_CARD); text(F_SEMI, 15, m, cx + 6, y + 240, C_TEXT, "mm");
     } else if (ri.state == R_FAILED) {
-        text(F_BOLD, 14, "Could not play this station", cx, y + 218, C_RED, "mm");
+        text(F_BOLD, 14, "Could not play this station", cx, y + 222, C_RED, "mm");
         n = wrap_lines(l, 2, F_SEMI, 12, ri.error, room);
-        for (int i = 0; i < n; i++) { fit(f, sizeof f, F_SEMI, 12, l[i], room); text(F_SEMI, 12, f, cx, y + 236 + i * 16, C_TEXT, "mm"); }
-    } else if (ri.state != R_PLAYING) text(F_SEMI, 15, "Stopped", cx, y + 236, C_DIM, "mm");
+        for (int i = 0; i < n; i++) { fit(f, sizeof f, F_SEMI, 12, l[i], room); text(F_SEMI, 12, f, cx, y + 240 + i * 16, C_TEXT, "mm"); }
+    } else if (ri.state != R_PLAYING) text(F_SEMI, 15, "Stopped", cx, y + 240, C_DIM, "mm");
 
-    float cy = y + 304, gap = W > 700 ? 104 : 88;
+    float cy = y + PANE_H - 50,     /* the same space below the buttons as above the tile */ gap = W > 700 ? 104 : 88;
     if (icon_btn(cx - gap - 28, cy - 28, 56, 56, 28, I_PREV, 30, 0)) step_station(-1);
     if (icon_btn(cx - 32, cy - 32, 64, 64, 32, active ? I_STOP : I_PLAY, 30, C_BTN)) toggle_play();
     if (icon_btn(cx + gap - 28, cy - 28, 56, 56, 28, I_NEXT, 30, 0)) step_station(1);
@@ -648,24 +649,30 @@ static void station_row(const Station *l, int n, int i, int k)
     }
     if (click(x, y, w - (link ? 42 : 0), ROW_H)) { choose(l, n, i); sfx_note(SFX_SELECT); }
 }
-static void pager(int *pg, int pages)
+static void pager(float cx, int *pg, int pages)
 {
-    char s[24]; snprintf(s, sizeof s, "%d/%d", *pg + 1, pages);
-    int d = 0; float x = RM - 110;
-    { bool en = *pg > 0, hv = hit(x, 389, 32, 46); if (en && hv) rrect(x, 389, 32, 46, 8, C_BTN); icon_c(I_LEFT, x + 16, 412, 20, en ? C_TEXT : C_BTN, 0); if (click(x, 389, 32, 46)) d = -1; }
-    text(F_BOLD, 14, s, x + 55, 412, C_TEXT, "mm");
-    { bool en = *pg + 1 < pages, hv = hit(RM - 32, 389, 32, 46); if (en && hv) rrect(RM - 32, 389, 32, 46, 8, C_BTN); icon_c(I_RIGHT, RM - 16, 412, 20, en ? C_TEXT : C_BTN, 0); if (click(RM - 32, 389, 32, 46)) d = 1; }
+    int d = 0; float y = TOP_Y + PANE_H - 40;
+    if (pages > 1) {
+        char s[24]; snprintf(s, sizeof s, "%d/%d", *pg + 1, pages);
+        for (int side = -1; side <= 1; side += 2) {
+            float x = cx + side * 52 - 20; bool en = side < 0 ? *pg > 0 : *pg + 1 < pages;
+            if (en && hit(x, y, 40, 36)) rrect(x, y, 40, 36, 8, C_BTN);
+            icon_c(side < 0 ? I_LEFT : I_RIGHT, x + 20, y + 18, 20, en ? C_TEXT : C_BTN, 0);
+            if (click(x, y, 40, 36)) d = side;
+        }
+        text(F_BOLD, 14, s, cx, y + 18, C_DIM, "mm");
+    }
     if (pressed & WPAD_BUTTON_PLUS) d = 1;
     if (pressed & WPAD_BUTTON_MINUS) d = -1;
     if (d && *pg + d >= 0 && *pg + d < pages) { *pg += d; remove_armed = -1; sfx_note(SFX_PAGE); }
 }
-/* the sections; the pager on the right is drawn by whichever list is open */
+/* the sections, spread across the whole width */
 static void bottom_bar(void)
 {
     band(384, 96 + my, C_DARK);
     static const char *TN[5] = { "Popular", "Voted", "Genres", "Countries", "My links" };
     static const int TI[5] = { T_POPULAR, T_VOTED, T_GENRES, T_COUNTRIES, T_LINKS };
-    float x0 = LM, seg = (RM - 120 - x0) / 5; int sz = 16;
+    float x0 = LM, seg = (RM - x0) / 5; int sz = 16;
     for (int i = 0; i < 5; i++) {
         float x = x0 + i * seg; bool hv = hit(x, 389, seg, 46), on = TI[i] == tab;
         if (hv) rrect(x + 1, 393, seg - 2, 38, 8, C_TEXT);
@@ -679,9 +686,8 @@ static void genre_grid(void)
 {
     float x0 = list_x(), aw = RM - x0, gap = 8, w = (aw - 16 - 3 * gap) / 4, h = 46;
     rrect(x0, TOP_Y, aw, PANE_H, 14, C_CARD);
-    text(F_BOLD, 16, "Genres", x0 + 18, TOP_Y + 20, C_DIM, "lm");
     for (int i = 0; i < NGENRE; i++) {
-        float x = x0 + 8 + (i % 4) * (w + gap), y = ROW_Y + (i / 4) * (h + 6); bool hv = hit(x, y, w, h);
+        float x = x0 + 8 + (i % 4) * (w + gap), y = TOP_Y + (PANE_H - (6 * h + 5 * 6)) / 2 + (i / 4) * (h + 6); bool hv = hit(x, y, w, h);
         char t[24]; snprintf(t, sizeof t, "%s", GENRE[i]); t[0] = (char)toupper((unsigned char)t[0]);
         rrect(x, y, w, h, 9, hv ? C_TEXT : C_BTN); text(F_BOLD, 15, t, x + w / 2, y + h / 2, hv ? C_DARK : C_TEXT, "mm");
         if (click(x, y, w, h)) { genre = i; load_tab(); sfx_note(SFX_SELECT); return; }
@@ -693,10 +699,9 @@ static void country_list(void)
     int rows = 6, per = rows * 2, pages = ncountries ? (ncountries + per - 1) / per : 1; if (cpage >= pages) cpage = 0;
     float x0 = list_x(), aw = RM - x0, gap = 8, w = (aw - 16 - gap) / 2, h = 46;
     rrect(x0, TOP_Y, aw, PANE_H, 14, C_CARD);
-    text(F_BOLD, 16, "Countries", x0 + 18, TOP_Y + 20, C_DIM, "lm");
     for (int k = 0; k < per && cpage * per + k < ncountries; k++) {
         int i = cpage * per + k; const Country *c = &countries[i];
-        float x = x0 + 8 + (k / rows) * (w + gap), y = ROW_Y + (k % rows) * (h + 6); bool hv = hit(x, y, w, h);
+        float x = x0 + 8 + (k / rows) * (w + gap), y = TOP_Y + 10 + (k % rows) * (h + 6); bool hv = hit(x, y, w, h);
         rrect(x, y, w, h, 9, hv ? C_TEXT : C_BTN);
         char num[16]; snprintf(num, sizeof num, "%d", c->count);
         text(F_SEMI, 13, num, x + w - 12, y + h / 2, hv ? C_DARK : C_DIM, "rm");
@@ -704,14 +709,17 @@ static void country_list(void)
         if (click(x, y, w, h)) { country = i; load_tab(); sfx_note(SFX_SELECT); return; }
     }
     hint("A Open   + - Page   1 Search");
-    pager(&cpage, pages);
+    pager(x0 + aw / 2, &cpage, pages);
 }
-static void message(const char *l1, const char *l2)
+/* A heading, a line or two under it and room for a button, together in the middle of the list panel. Returns where the button goes. */
+static float message(const char *l1, const char *l2, bool with_button)
 {
     float w = list_w(), cx = list_x() + w / 2;
-    text(F_BOLD, 18, l1, cx, TOP_Y + 110, C_TEXT, "mm");
     char lines[5][80]; int n = wrap_lines(lines, 5, F_SEMI, 14, l2, w - 24);
-    for (int i = 0; i < n; i++) text(F_SEMI, 14, lines[i], cx, TOP_Y + 144 + i * 20, C_DIM, "mm");
+    float tall = 22 + (n ? 12 + n * 20 : 0) + (with_button ? 56 : 0), y = TOP_Y + (PANE_H - tall) / 2;
+    text(F_BOLD, 18, l1, cx, y + 11, C_TEXT, "mm");
+    for (int i = 0; i < n; i++) text(F_SEMI, 14, lines[i], cx, y + 44 + i * 20, C_DIM, "mm");
+    return y + tall - 40;
 }
 static void s_list(void)
 {
@@ -735,17 +743,18 @@ static void s_list(void)
     now_card();
     float lx = list_x(), lw = list_w();
     rrect(lx, TOP_Y, lw, PANE_H, 14, C_CARD);
-    { static const char *HEAD[] = { "Popular", "Top voted", "Genres", "Countries", "Favorites", "My links", "Search" };
-      char w[120], f[120]; snprintf(w, sizeof w, "%s", HEAD[tab]);
-      if (tab == T_GENRES && genre >= 0) { snprintf(w, sizeof w, "%s", GENRE[genre]); w[0] = (char)toupper((unsigned char)w[0]); }
-      else if (tab == T_COUNTRIES && country >= 0) snprintf(w, sizeof w, "%s", countries[country].name);
-      else if (tab == T_SEARCH) snprintf(w, sizeof w, "\"%s\"", query);
-      fit(f, sizeof f, F_BOLD, 16, w, lw - 36); text(F_BOLD, 16, f, lx + 18, TOP_Y + 20, C_DIM, "lm"); }
+    char head[120] = "";
+    if (tab == T_GENRES && genre >= 0) { snprintf(head, sizeof head, "%s", GENRE[genre]); head[0] = (char)toupper((unsigned char)head[0]); }
+    else if (tab == T_COUNTRIES && country >= 0) snprintf(head, sizeof head, "%s", countries[country].name);
+    else if (tab == T_SEARCH) snprintf(head, sizeof head, "\"%s\"", query);
+    if (head[0]) { char f[120]; fit(f, sizeof f, F_BOLD, 16, head, lw - 36); text(F_BOLD, 16, f, lx + lw / 2, TOP_Y + 20, C_DIM, "mm"); }
+    row_h = head[0] ? 44 : 46; row_step = head[0] ? 47 : 52;
+    row_y0 = TOP_Y + (head[0] ? 34 : 10);
 
-    if (loading) { spinner(lx + lw / 2, TOP_Y + 130, 22, C_ACC, C_CARD); text(F_BOLD, 16, "Loading", lx + lw / 2, TOP_Y + 182, C_TEXT, "mm"); hint("1 Search"); return; }
+    if (loading) { spinner(lx + lw / 2, TOP_Y + PANE_H / 2 - 20, 22, C_ACC, C_CARD); text(F_BOLD, 16, "Loading", lx + lw / 2, TOP_Y + PANE_H / 2 + 32, C_TEXT, "mm"); hint("1 Search"); return; }
     if (load_failed && tab != T_FAVS && tab != T_LINKS) {
-        message("Could not load the list", load_err);
-        if (button(lx + lw / 2 - 80, TOP_Y + 260, 160, 40, "Try again", I_REFRESH, true)) { load_tab(); return; }
+        float by = message("Could not load the list", load_err, true);
+        if (button(lx + lw / 2 - 80, by, 160, 40, "Try again", I_REFRESH, true)) { load_tab(); return; }
         hint("A Select   1 Search"); return;
     }
 
@@ -754,7 +763,7 @@ static void s_list(void)
     int total = n + extra, pages = total ? (total + PER_PAGE - 1) / PER_PAGE : 1; if (page >= pages) page = pages - 1;
     peek = -1;
     if (total == 0) {
-        message(tab == T_FAVS ? "No favorites yet" : "No stations found", tab == T_FAVS ? "Point at a station and press 2 to keep it here." : "Try another search.");
+        message(tab == T_FAVS ? "No favorites yet" : "No stations found", tab == T_FAVS ? "Point at a station and press 2 to keep it here." : "", false);
     } else {
         for (int k = 0; k < PER_PAGE && page * PER_PAGE + k < total; k++) {
             int i = page * PER_PAGE + k - extra;
@@ -769,7 +778,7 @@ static void s_list(void)
     else if (tab == T_COUNTRIES) hint("A Play   2 Favorite   + - Page   B Countries");
     else if (tab == T_SEARCH) hint("A Play   2 Favorite   + - Page   B Back");
     else hint("A Play   2 Favorite   + - Page   1 Search");
-    pager(&page, pages);
+    pager(lx + lw / 2, &page, pages);
 }
 
 static void settings_row(float y, const char *label) { rrect(LM, y, CWD, 44, 9, C_CARD); text(F_BOLD, 17, label, LM + 16, y + 22, C_TEXT, "lm"); }
@@ -778,7 +787,7 @@ static void s_settings(void)
 {
     bool bk = false; topbar("Settings", &bk);
     if (bk || (pressed & WPAD_BUTTON_B)) { scr = S_LIST; sfx_note(SFX_BACK); return; }
-    float y = 88;
+    float y = 102;
     settings_row(y, "Click sounds");
     if (row_btn(y, set_clicks ? "On" : "Off", set_clicks ? 1 : 0)) { set_clicks = !set_clicks; sfx_enable(set_clicks); settings_save(); sfx_note(SFX_TOGGLE); }
     y += 52; settings_row(y, "Menu music");
@@ -791,8 +800,6 @@ static void s_settings(void)
     if (row_btn(y, "Adjust", 0)) { fit_px = pad_x(); fit_py = pad_y(); scr = S_FIT; sfx_note(SFX_PAGE); }
     y += 52; settings_row(y, "About and credits");
     if (row_btn(y, "Open", 0)) { scr = S_ABOUT; sfx_note(SFX_PAGE); }
-    y += 58;
-    text(F_SEMI, 13, "Favorites and links are saved on the SD card.", LM, y, C_DIM, "lm");
     hint("A Select   B Back");
 }
 static void s_about(void)
@@ -805,12 +812,14 @@ static void s_about(void)
         "Code: libogc, libfat, GRRLIB, FFmpeg (LGPL 2.1), libogg, Tremor, Opus, FreeType, libpng, libjpeg-turbo, zlib, jansson, Mbed TLS. Root certificates from the Mozilla CA store. The full list is in THIRD-PARTY.txt.",
         "Version " APP_VERSION " by giggles." };
     bool bk = false; topbar("About", &bk);
-    logo(RM - 262, 38, 24);
+    logo(RM - 222, 38, 24);
     if (bk || (pressed & WPAD_BUTTON_B)) { scr = S_SETTINGS; sfx_note(SFX_BACK); return; }
-    float y = 100;
+    float y = 0;
+    for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) { char lines[6][80]; y += 19 * wrap_lines(lines, 6, F_SEMI, 14, P[i], CWD) + 8; }
+    y = 58 + (382 - (y - 8)) / 2 + 9;                   /* middle of the room between the title and the button hints */
     for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
         char lines[6][80]; int n = wrap_lines(lines, 6, F_SEMI, 14, P[i], CWD);
-        for (int k = 0; k < n; k++) { text(F_SEMI, 14, lines[k], LM, y, C_TEXT, "lm"); y += 19; }
+        for (int k = 0; k < n; k++) { text(F_SEMI, 14, lines[k], CX, y, C_TEXT, "mm"); y += 19; }
         y += 8;
     }
     hint("B Back");
