@@ -21,6 +21,7 @@
 #include "assets.h"
 #include "sfx.h"
 #include "audio.h"
+#include "pads.h"
 #include "net.h"
 #include "store.h"
 #include "api.h"
@@ -892,7 +893,8 @@ int main(int argc, char **argv)
     api_live = LWP_CreateThread(&api_th, api_thread, NULL, NULL, 64 * 1024, 60) == 0;
     kbd_on = KEYBOARD_Init(NULL) == 0;
     WPAD_Init(); SYS_SetPowerCallback(on_power); SYS_SetResetCallback(on_reset); WPAD_SetPowerButtonCallback(on_wpad_power);
-    WPAD_SetDataFormat(WPAD_CHAN_0, WPAD_FMT_BTNS_ACC_IR); WPAD_SetVRes(WPAD_CHAN_0, 640, 480);
+    WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR); WPAD_SetVRes(WPAD_CHAN_ALL, 640, 480);
+    pads_init();
     if (CONF_GetAspectRatio() == CONF_ASPECT_16_9) { W = 854; LM = 43; RM = 811; CX = 427; }
     fit_apply(pad_x(), pad_y()); apply_view();
     FT_Init_FreeType(&ft);
@@ -938,9 +940,10 @@ int main(int argc, char **argv)
             rrect(CX - w / 2, 340 + in, w, 32, 8, C_TEXT); text(F_BOLD, 14, toast, CX, 356 + in, C_DARK, "mm");
         }
         /* a short buzz when the pointer reaches a new button */
-        if (hover_key && hover_key != last_hover && set_rumble && last_ir_ok && !kbd_nav_on) rumble_t = 4;
+        if (hover_key && hover_key != last_hover && set_rumble && last_ir_ok && !kbd_nav_on && !pad_has_pointer) rumble_t = 4;
         last_hover = hover_key;
-        WPAD_Rumble(WPAD_CHAN_0, rumble_t > 0); if (rumble_t > 0) rumble_t--;
+        for (int c = 0; c < WPAD_MAX_WIIMOTES; c++) WPAD_Rumble(c, rumble_t > 0);
+        if (rumble_t > 0) rumble_t--;
         if (app_t < 30) screen_fill(RGBA(0, 0, 0, 255 - app_t * 255 / 30));
         app_t++;
         if (T_cursor && !kbd_nav_on) {      /* the hand: the fingertip is the hot spot and the hand turns around it */
@@ -952,7 +955,7 @@ int main(int argc, char **argv)
         }
         GRRLIB_Render();
     }
-    WPAD_Rumble(WPAD_CHAN_0, 0);
+    for (int c = 0; c < WPAD_MAX_WIIMOTES; c++) WPAD_Rumble(c, 0);
     music_want(false);
     radio_shutdown(); audio_shutdown();
     api_quit = true; net_cancel = 1;

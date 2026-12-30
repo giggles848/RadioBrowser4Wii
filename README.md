@@ -10,12 +10,25 @@ Internet radio for the Wii, using stations from [Radio Browser](https://www.radi
 - Playing a station from the list counts as a listen on Radio Browser.
 - Shows the song title when the station sends one.
 - Menu music, which you can turn off.
-- Wii Remote or USB keyboard.
+- Wii Remote, Classic Controller, Wii U Pro Controller, GameCube controller or USB keyboard.
 
 ## Using it
 
 1. Copy `apps/radiobrowser4wii` from `RadioBrowser4Wii.zip` into `apps` on your SD card.
 2. Start it from the Homebrew Channel with the Wii connected to the internet.
+
+## Controllers
+
+| | Classic and Pro | GameCube |
+| --- | --- | --- |
+| Move the pointer | Left stick or D-pad | Control Stick or D-pad |
+| Select, back | A, B | A, B |
+| Wii Remote 1, 2 | X, Y | X, Y |
+| Wii Remote -, + | L and R, or - and + | L and R |
+| Wii Remote Up, Down | D-pad or right stick | D-pad or C Stick |
+| Menu | HOME | START |
+
+To pair a Wii U Pro Controller, press SYNC on the console, then SYNC on the controller.
 
 ## Building
 
