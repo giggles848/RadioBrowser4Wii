@@ -33,7 +33,7 @@ void api_search_url(const char *server, int kind, const char *arg, char *out, si
 static const char *str(json_t *o, const char *k) { const char *s = json_string_value(json_object_get(o, k)); return s ? s : ""; }
 static int num(json_t *o, const char *k) { json_t *v = json_object_get(o, k); return json_is_integer(v) ? (int)json_integer_value(v) : 0; }
 
-int api_parse_stations(const char *json, Station *out, int max)
+static int parse_stations(const char *json, Station *out, int max, bool saved)
 {
     json_error_t e; json_t *root = json_loads(json, 0, &e);
     if (!json_is_array(root)) { json_decref(root); return -1; }
@@ -44,7 +44,7 @@ int api_parse_stations(const char *json, Station *out, int max)
         if (strncasecmp(url, "http://", 7) && strncasecmp(url, "https://", 8)) continue;
         if (strlen(url) >= sizeof out->url || strpbrk(url, "\r\n ")) continue;
         const char *codec = str(o, "codec");
-        if (strcasecmp(codec, "MP3") && strcasecmp(codec, "AAC") && strcasecmp(codec, "AAC+") && strcasecmp(codec, "OGG")) continue;
+        if (!saved && strcasecmp(codec, "MP3") && strcasecmp(codec, "AAC") && strcasecmp(codec, "AAC+") && strcasecmp(codec, "OGG")) continue;
         Station *s = &out[n]; memset(s, 0, sizeof *s);
         text_latin(str(o, "name"), s->name, sizeof s->name);
         if (!s->name[0]) continue;
@@ -53,12 +53,19 @@ int api_parse_stations(const char *json, Station *out, int max)
         snprintf(s->country, sizeof s->country, "%s", str(o, "countrycode"));
         text_latin(str(o, "state"), s->region, sizeof s->region);
         text_latin(str(o, "tags"), s->tags, sizeof s->tags);
+        const char *icon = str(o, "favicon");
+        bool plain = (!strncasecmp(icon, "http://", 7) || !strncasecmp(icon, "https://", 8)) && strlen(icon) < sizeof s->icon;
+        for (const unsigned char *c = (const unsigned char *)icon; plain && *c; c++) if (*c <= ' ' || *c >= 127) plain = false;   /* nothing that could break the request */
+        if (plain) snprintf(s->icon, sizeof s->icon, "%s", icon);
         s->bitrate = num(o, "bitrate"); s->clicks = num(o, "clickcount"); s->votes = num(o, "votes");
         n++;
     }
     json_decref(root);
     return n;
 }
+
+int api_parse_stations(const char *json, Station *out, int max) { return parse_stations(json, out, max, false); }
+int api_parse_saved(const char *json, Station *out, int max) { return parse_stations(json, out, max, true); }
 
 static int by_name(const void *a, const void *b) { return strcasecmp(((const Country *)a)->name, ((const Country *)b)->name); }
 

@@ -28,7 +28,7 @@ static void save_list(const char *path, const Station *l, int n)
             }
             dst[k][o] = 0;
         }
-        json_t *o = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s,s:i}", "stationuuid", s->uuid, "name", name, "url", s->url, "countrycode", s->country, "state", region, "tags", tags, "bitrate", s->bitrate);
+        json_t *o = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:i}", "stationuuid", s->uuid, "name", name, "url", s->url, "countrycode", s->country, "state", region, "tags", tags, "favicon", s->icon, "bitrate", s->bitrate);
         if (o) json_array_append_new(a, o);
     }
     char tmp[300]; snprintf(tmp, sizeof tmp, "%s.new", path);
@@ -43,7 +43,7 @@ static int load_list(const char *path, Station *out, int max)
     if (!f) return 0;
     char *b = malloc(256 * 1024); if (!b) { fclose(f); return 0; }
     size_t n = fread(b, 1, 256 * 1024 - 1, f); b[n] = 0; fclose(f);
-    int c = api_parse_stations(b, out, max); free(b);
+    int c = api_parse_saved(b, out, max); free(b);
     return c < 0 ? 0 : c;
 }
 

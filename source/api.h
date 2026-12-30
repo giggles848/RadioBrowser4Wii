@@ -14,6 +14,7 @@ typedef struct {
     char country[4];           /* two letter code */
     char region[40];
     char tags[80];
+    char icon[256];            /* address of the station's logo, empty if it has none */
     int  bitrate, clicks, votes;
 } Station;
 
@@ -24,6 +25,7 @@ enum { Q_POPULAR, Q_VOTED, Q_NAME, Q_TAG, Q_REGION, Q_COUNTRY };
 /* Only MP3 stations that passed the last online check are asked for. */
 void api_search_url(const char *server, int kind, const char *arg, char *out, size_t n);
 int  api_parse_stations(const char *json, Station *out, int max);     /* count, or -1 if it is not a list */
+int  api_parse_saved(const char *json, Station *out, int max);        /* the app's own favorites and links files */
 int  api_parse_countries(const char *json, Country *out, int max);
 int  api_parse_servers(const char *json, char out[][64], int max);
 #endif
