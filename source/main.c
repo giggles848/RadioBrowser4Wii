@@ -391,11 +391,6 @@ static void card(float x, float y, float w, float h) { rrect(x, y, w, h, 14, C_A
 
 /* ------------------------------------------------------------------ screen fit */
 static int fit_px = 0, fit_py = 0;
-static void dashed_rect(float x0, float y0, float x1, float y1, u32 col)
-{
-    for (float x = x0; x < x1; x += 16) { GRRLIB_Rectangle(X(x), y0 - 1, fminf(8, x1 - x), 2, col, true); GRRLIB_Rectangle(X(x), y1 - 1, fminf(8, x1 - x), 2, col, true); }
-    for (float y = y0; y < y1; y += 16) { GRRLIB_Rectangle(X(x0) - 1, y, 2, fminf(8, y1 - y), col, true); GRRLIB_Rectangle(X(x1) - 1, y, 2, fminf(8, y1 - y), col, true); }
-}
 static void fit_leave(bool save)
 {
     if (save) { set_padx = fit_px; set_pady = fit_py; settings_save(); }
@@ -417,10 +412,8 @@ static void s_fit(void)
     float l = -mx - OFX, r = W + mx - OFX, t = -my, b = 480 + my;       /* the white frame sits on the real edges of the picture */
     GRRLIB_Rectangle(X(l), t, r - l, 6, C_TEXT, true); GRRLIB_Rectangle(X(l), b - 6, r - l, 6, C_TEXT, true);
     GRRLIB_Rectangle(X(l), t, 6, b - t, C_TEXT, true); GRRLIB_Rectangle(X(r) - 6, t, 6, b - t, C_TEXT, true);
-    dashed_rect(0, 0, W, 480, C_TEXT);
     text(F_BOLD, 26, "Adjust screen size", CX, 130, C_TEXT, "mm");
-    text(F_SEMI, 15, "Adjust until the whole white frame is visible.", CX, 174, C_TEXT, "mm");
-    text(F_SEMI, 15, "The dashed line is where the app draws.", CX, 196, C_TEXT, "mm");
+    text(F_SEMI, 15, "Adjust until the whole white frame is visible.", CX, 180, C_TEXT, "mm");
     char v[8];
     text(F_BOLD, 18, "Left and right", CX - 148, 250, C_TEXT, "lm"); snprintf(v, sizeof v, "%d%%", fit_px);
     if (step_btn(CX + 64, 250, false) && fit_px > 0) { fit_px--; ch = true; }
@@ -806,10 +799,9 @@ static void s_about(void)
 {
     static const char *P[] = {
         "Unofficial app. Stations come from radio-browser.info.",
-        "Playing a station from the list counts as a listen on Radio Browser.",
         "Fonts: Pacifico, Dosis, Alfa Slab One and Nunito. Icons: Phosphor Icons. Button pictures: Xelu. Hand cursor: drmr, Wii Homebrew Cursors. Sounds: Keyboard Soundpack #1 by unicaegames.",
-        "Music: \"Vibing Over Venus\" by Kevin MacLeod (incompetech.com). CC BY 4.0, creativecommons.org/licenses/by/4.0. Converted to Ogg and made louder.",
-        "Code: libogc, libfat, GRRLIB, FFmpeg (LGPL 2.1), libogg, Tremor, Opus, FreeType, libpng, libjpeg-turbo, zlib, jansson, Mbed TLS. Root certificates from the Mozilla CA store. The full list is in THIRD-PARTY.txt.",
+        "Music: \"Vibing Over Venus\" by Kevin MacLeod (incompetech.com). CC BY 4.0, creativecommons.org/licenses/by/4.0",
+        "Code: libogc, libfat, GRRLIB, FFmpeg (LGPL 2.1), libogg, Tremor, Opus, FreeType, libpng, libjpeg-turbo, zlib, jansson, Mbed TLS.",
         "Version " APP_VERSION " by giggles." };
     bool bk = false; topbar("About", &bk);
     logo(RM - 222, 38, 24);
