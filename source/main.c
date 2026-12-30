@@ -545,7 +545,7 @@ static void now_card(void)
     if (dash && dash > ri.title && dash[3]) {          /* "Band - Song": the song large, the band under it */
         char band_name[128]; snprintf(band_name, sizeof band_name, "%.*s", (int)(dash - ri.title), ri.title);
         fit(f, sizeof f, F_BOLD, 22, dash + 3, room); text(F_BOLD, 22, f, cx, y + 180, C_TEXT, "mm");
-        fit(f, sizeof f, F_SEMI, 16, band_name, room); text(F_SEMI, 16, f, cx, y + 208, C_DIM, "mm");
+        fit(f, sizeof f, F_SEMI, 19, band_name, room); text(F_SEMI, 19, f, cx, y + 210, C_DIM, "mm");
     } else if (has_song) {
         n = wrap_lines(l, 2, F_BOLD, 18, ri.title, room);
         for (int i = 0; i < n; i++) { fit(f, sizeof f, F_BOLD, 18, l[i], room); text(F_BOLD, 18, f, cx, y + 178 + i * 24, C_TEXT, "mm"); }
