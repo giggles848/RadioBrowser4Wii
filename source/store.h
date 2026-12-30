@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include "api.h"
 
-#define APP_VERSION "0.1"        /* also in app/meta.xml */
+#define APP_VERSION "0.2"        /* also in app/meta.xml */
 #ifndef SD_ROOT
 #define SD_ROOT "sd:/"
 #endif

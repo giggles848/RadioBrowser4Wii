@@ -2,8 +2,8 @@
 <app version="1">
   <name>RadioBrowser4Wii</name>
   <coder>giggles</coder>
-  <version>0.1</version>
-  <release_date>20261228000000</release_date>
+  <version>0.2</version>
+  <release_date>20261230000000</release_date>
   <short_description>Internet radio for Wii</short_description>
   <long_description>Listen to stations from Radio Browser or add your own links.
 
