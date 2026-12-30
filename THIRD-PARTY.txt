@@ -39,6 +39,10 @@ libwiikeyboard, part of libogc, by Guillaume Davy, Brian Johnson and dhewg
 
 GRRLIB (MIT), https://github.com/GRRLIB/GRRLIB
 
+HarfBuzz (MIT, licenses/HarfBuzz-MIT.txt), https://github.com/harfbuzz/harfbuzz
+GNU FriBidi (LGPL 2.1 or later, licenses/FriBidi-LGPL-2.1.txt),
+  https://github.com/fribidi/fribidi
+
 Libraries from the devkitPro package repository:
   FreeType (FreeType License), libpng (PNG Reference Library License),
   libjpeg-turbo (IJG and BSD-style licenses), zlib (zlib license),
@@ -62,6 +66,11 @@ Alfa Slab One (SIL Open Font License 1.1), used for the 4 in the logo, copyright
   The Alfa Slab One Project Authors.
 Nunito Bold and SemiBold (SIL Open Font License 1.1), used for everything
   else, copyright The Nunito Project Authors.
+
+Noto Sans, Noto Serif and Noto Sans CJK (SIL Open Font License 1.1,
+  licenses/Noto-OFL-1.1.txt), used for other writing systems. They are in the
+  fonts folder. Copyright Google and Adobe.
+  https://github.com/notofonts
 
 Menu music: "Vibing Over Venus" by Kevin MacLeod (incompetech.com). Licensed
   under Creative Commons: By Attribution 4.0,

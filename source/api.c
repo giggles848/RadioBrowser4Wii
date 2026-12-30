@@ -7,7 +7,7 @@
 #include "api.h"
 #include "demux.h"
 
-/* typed text is Latin-1, the database wants percent-encoded UTF-8 */
+/* typed text is UTF-8, sent percent-encoded */
 static void enc(const char *in, char *out, size_t n)
 {
     size_t o = 0;
@@ -15,15 +15,14 @@ static void enc(const char *in, char *out, size_t n)
         unsigned char c = (unsigned char)*in;
         if (isalnum(c) && c < 128) out[o++] = (char)c;
         else if (c == '-' || c == '_' || c == '.') out[o++] = (char)c;
-        else if (c < 128) o += (size_t)snprintf(out + o, 4, "%%%02X", c);
-        else o += (size_t)snprintf(out + o, 7, "%%%02X%%%02X", 0xC0 | (c >> 6), 0x80 | (c & 63));
+        else o += (size_t)snprintf(out + o, 4, "%%%02X", c);
     }
     out[o] = 0;
 }
 
 void api_search_url(const char *server, int kind, const char *arg, char *out, size_t n)
 {
-    char a[200] = ""; if (arg) enc(arg, a, sizeof a);
+    char a[600] = ""; if (arg) enc(arg, a, sizeof a);
     const char *key = kind == Q_NAME ? "name" : kind == Q_TAG ? "tag" : kind == Q_REGION ? "state" : kind == Q_COUNTRY ? "countrycode" : NULL;
     int k = snprintf(out, n, "https://%s/json/stations/search?hidebroken=true&order=%s&reverse=true&limit=%d",
                      server, kind == Q_VOTED ? "votes" : "clickcount", MAX_STATIONS);
@@ -46,13 +45,13 @@ static int parse_stations(const char *json, Station *out, int max, bool saved)
         const char *codec = str(o, "codec");
         if (!saved && strcasecmp(codec, "MP3") && strcasecmp(codec, "AAC") && strcasecmp(codec, "AAC+") && strcasecmp(codec, "OGG")) continue;
         Station *s = &out[n]; memset(s, 0, sizeof *s);
-        text_latin(str(o, "name"), s->name, sizeof s->name);
+        text_clean(str(o, "name"), s->name, sizeof s->name);
         if (!s->name[0]) continue;
         snprintf(s->url, sizeof s->url, "%s", url);
         snprintf(s->uuid, sizeof s->uuid, "%s", str(o, "stationuuid"));
         snprintf(s->country, sizeof s->country, "%s", str(o, "countrycode"));
-        text_latin(str(o, "state"), s->region, sizeof s->region);
-        text_latin(str(o, "tags"), s->tags, sizeof s->tags);
+        text_clean(str(o, "state"), s->region, sizeof s->region);
+        text_clean(str(o, "tags"), s->tags, sizeof s->tags);
         const char *icon = str(o, "favicon");
         bool plain = (!strncasecmp(icon, "http://", 7) || !strncasecmp(icon, "https://", 8)) && strlen(icon) < sizeof s->icon;
         for (const unsigned char *c = (const unsigned char *)icon; plain && *c; c++) if (*c <= ' ' || *c >= 127) plain = false;   /* nothing that could break the request */
@@ -77,7 +76,7 @@ int api_parse_countries(const char *json, Country *out, int max)
     json_array_foreach(root, i, o) {
         if (n >= max) break;
         Country *c = &out[n]; memset(c, 0, sizeof *c);
-        text_latin(str(o, "name"), c->name, sizeof c->name);
+        text_clean(str(o, "name"), c->name, sizeof c->name);
         snprintf(c->code, sizeof c->code, "%s", str(o, "iso_3166_1"));
         c->count = num(o, "stationcount");
         if (c->name[0] && strlen(c->code) == 2 && c->count > 0) n++;

@@ -20,15 +20,7 @@ static void save_list(const char *path, const Station *l, int n)
     json_t *a = json_array();
     for (int i = 0; i < n; i++) {
         const Station *s = &l[i];
-        char name[160], region[96], tags[180]; const char *src[3] = { s->name, s->region, s->tags }; char *dst[3] = { name, region, tags }; size_t cap[3] = { sizeof name, sizeof region, sizeof tags };
-        for (int k = 0; k < 3; k++) {             /* Latin-1 back to UTF-8 for the file */
-            size_t o = 0;
-            for (const unsigned char *p = (const unsigned char *)src[k]; *p && o + 3 < cap[k]; p++) {
-                if (*p < 128) dst[k][o++] = (char)*p; else { dst[k][o++] = (char)(0xC0 | (*p >> 6)); dst[k][o++] = (char)(0x80 | (*p & 63)); }
-            }
-            dst[k][o] = 0;
-        }
-        json_t *o = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:i}", "stationuuid", s->uuid, "name", name, "url", s->url, "countrycode", s->country, "state", region, "tags", tags, "favicon", s->icon, "bitrate", s->bitrate);
+        json_t *o = json_pack("{s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:i}", "stationuuid", s->uuid, "name", s->name, "url", s->url, "countrycode", s->country, "state", s->region, "tags", s->tags, "favicon", s->icon, "bitrate", s->bitrate);
         if (o) json_array_append_new(a, o);
     }
     char tmp[300]; snprintf(tmp, sizeof tmp, "%s.new", path);

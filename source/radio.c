@@ -31,7 +31,7 @@ static void cb_head(void *ctx, const StreamHead *h)
 {
     if (cb_stopped(ctx)) return;
     LWP_MutexLock(mx);
-    text_latin(h->name, info.name, sizeof info.name); info.bitrate = h->bitrate; info.state = R_BUFFERING;
+    text_clean(h->name, info.name, sizeof info.name); info.bitrate = h->bitrate; info.state = R_BUFFERING;
     snprintf(stream_type, sizeof stream_type, "%s", h->type);
     LWP_MutexUnlock(mx);
 }
@@ -40,7 +40,7 @@ static void cb_title(void *ctx, const char *t)
 {
     if (cb_stopped(ctx)) return;
     char song[256]; title_clean(t, song, sizeof song);
-    LWP_MutexLock(mx); text_latin(song, info.title, sizeof info.title); LWP_MutexUnlock(mx);
+    LWP_MutexLock(mx); text_clean(song, info.title, sizeof info.title); LWP_MutexUnlock(mx);
 }
 static int cb_audio(void *ctx, const unsigned char *p, size_t n)
 {
@@ -93,7 +93,7 @@ static int stream_decode(AudioSrc *s, s16 *out, int max, int *rate)
     if (n > 0) good_frames++;
     char t[256];
     if (dec_title(s->ctx, t, sizeof t)) {
-        LWP_MutexLock(mx); text_latin(t, info.title, sizeof info.title); LWP_MutexUnlock(mx);
+        LWP_MutexLock(mx); text_clean(t, info.title, sizeof info.title); LWP_MutexUnlock(mx);
     }
     return n;
 }

@@ -9,8 +9,8 @@ typedef struct {
     int state;
     int buffered;                   /* 0 to 100 while buffering */
     int bitrate;
-    char name[96];                  /* what the station calls itself, Latin-1 */
-    char title[128];                /* the song line it sends, Latin-1 */
+    char name[192];                 /* what the station calls itself, UTF-8 */
+    char title[256];                /* the song line it sends, UTF-8 */
     char error[120];
 } RadioInfo;
 

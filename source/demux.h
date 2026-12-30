@@ -31,9 +31,9 @@ void demux_init(Demux *d, bool chunked, int metaint);
 /* Feeds raw bytes from the socket. Returns 0 to go on, 1 at the end of a chunked reply, -1 on bad data or stop. */
 int  demux_feed(Demux *d, const unsigned char *p, size_t n);
 
-/* UTF-8 to the single byte Latin-1 set the font code draws. Text that is not valid UTF-8 is taken as
-   Latin-1 already. Control characters become spaces and unsupported letters become '?'. */
-void text_latin(const char *in, char *out, size_t outlen);
+/* Tidies text for the screen, as UTF-8. Text that is not valid UTF-8 is taken as Latin-1 and converted.
+   Control characters become spaces and runs of spaces become one. */
+void text_clean(const char *in, char *out, size_t outlen);
 
 /* First web address in an .m3u or .pls playlist. Returns false if there is none. */
 bool playlist_first(const char *body, char *out, size_t outlen);

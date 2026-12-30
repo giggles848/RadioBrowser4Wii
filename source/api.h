@@ -9,16 +9,16 @@
 
 typedef struct {
     char uuid[40];             /* empty for a link the user added */
-    char name[72];             /* Latin-1, ready to draw */
+    char name[144];            /* UTF-8, ready to draw */
     char url[400];
     char country[4];           /* two letter code */
-    char region[40];
-    char tags[80];
+    char region[80];
+    char tags[160];
     char icon[256];            /* address of the station's logo, empty if it has none */
     int  bitrate, clicks, votes;
 } Station;
 
-typedef struct { char name[48]; char code[4]; int count; } Country;
+typedef struct { char name[96]; char code[4]; int count; } Country;
 
 enum { Q_POPULAR, Q_VOTED, Q_NAME, Q_TAG, Q_REGION, Q_COUNTRY };
 

@@ -27,6 +27,7 @@
 #include "radio.h"
 #include "music.h"
 #include "icon.h"
+#include "utext.h"
 
 #define RGB(r, g, b) RGBA(r, g, b, 255)
 #define C_BG     RGB(7, 9, 13)          /* behind the panels */
@@ -106,17 +107,27 @@ static u32 mixc(u32 a, u32 b, float t)
     u32 r = 0; for (int k = 0; k < 3; k++) { int sh = 24 - 8 * k; float va = (a >> sh) & 255, vb = (b >> sh) & 255; r |= (u32)(va + (vb - va) * t) << sh; }
     return r | 255;
 }
-static int wrap_lines(char lines[][80], int maxl, int f, int sz, const char *s, float maxw)
+#define WRAP_BYTES 200
+static int wrap_lines(char lines[][WRAP_BYTES], int maxl, int f, int sz, const char *s, float maxw)
 {
-    int n = 0; char cur[80] = ""; char word[80];
-    const char *p = s;
+    int n = 0; const char *p = s;
     while (*p && n < maxl) {
-        int k = 0; while (*p && *p != ' ' && k < 78) word[k++] = *p++; word[k] = 0; while (*p == ' ') p++;
-        char t[160]; snprintf(t, sizeof t, "%s%s%s", cur, cur[0] ? " " : "", word);
-        if (!cur[0] || (tw(f, sz, t) <= maxw && strlen(t) < 79)) snprintf(cur, sizeof cur, "%s", t);
-        else { snprintf(lines[n++], 80, "%s", cur); snprintf(cur, sizeof cur, "%s", word); }
+        size_t len = strlen(p), take = len < WRAP_BYTES ? len : utext_cut(p, WRAP_BYTES - 1);
+        for (;;) {
+            snprintf(lines[n], WRAP_BYTES, "%.*s", (int)take, p);
+            if (tw(f, sz, lines[n]) <= maxw && (take == len || p[take] == ' ')) break;
+            size_t sp = take;                               /* back to the last space, or one character */
+            while (sp > 0 && p[--sp] != ' ') {}
+            if (sp == 0) {
+                while (take > 1 && tw(f, sz, lines[n]) > maxw) { take = utext_cut(p, take - 1); snprintf(lines[n], WRAP_BYTES, "%.*s", (int)take, p); }
+                break;
+            }
+            take = sp;
+        }
+        if (!take) break;
+        p += take; while (*p == ' ') p++;
+        n++;
     }
-    if (cur[0] && n < maxl) snprintf(lines[n++], 80, "%s", cur);
     return n;
 }
 
@@ -137,14 +148,14 @@ static u32 last_hover;
 static Station results[MAX_STATIONS]; static int nresults;
 static Country countries[MAX_COUNTRIES]; static int ncountries;
 static int page, peek = -1, genre = -1, country = -1, cpage;
-static char query[64]; static int query_kind = Q_NAME;
+static char query[200]; static int query_kind = Q_NAME;
 
 static Station now; static bool have_now;               /* the station last chosen */
 static Station queue[MAX_STATIONS]; static int nqueue, qi;     /* the list it came from, for previous and next */
 static int remove_armed = -1;                 /* the link whose bin was pressed once */
 
 /* ------------------------------------------------------------------ the database, asked in the background */
-typedef struct { int kind; char arg[64]; } Req;
+typedef struct { int kind; char arg[200]; } Req;
 static mutex_t api_mx; static lwp_t api_th; static bool api_live; static volatile bool api_quit, api_busy;
 static Req want_req, got_req; static volatile int want_n, got_n, seen_n;
 static char *got_body; static char got_err[160];
@@ -458,10 +469,11 @@ static void kb_finish(void)
 static void kb_add(char c)
 {
     size_t l = strlen(kb_buf), max = kb_url ? sizeof kb_buf - 1 : sizeof query - 1;
-    if (l < max) { kb_buf[l] = c; kb_buf[l + 1] = 0; sfx_note(SFX_KEY); }
+    char u[5]; int k = utext_put(u, (unsigned char)c);        /* a USB keyboard can send Latin-1 letters */
+    if (l + k <= max) { memcpy(kb_buf + l, u, k); kb_buf[l + k] = 0; sfx_note(SFX_KEY); }
 }
-static void kb_del(void) { size_t l = strlen(kb_buf); if (l) { kb_buf[l - 1] = 0; sfx_note(SFX_BACK); } }
-static void tail_fit(char *out, size_t n, int f, int sz, const char *s, float maxw) { while (*s && tw(f, sz, s) > maxw) s++; snprintf(out, n, "%s", s); }
+static void kb_del(void) { size_t l = strlen(kb_buf); if (l) { kb_buf[utext_cut(kb_buf, l - 1)] = 0; sfx_note(SFX_BACK); } }
+static void tail_fit(char *out, size_t n, int f, int sz, const char *s, float maxw) { while (*s && tw(f, sz, s) > maxw) utext_next(&s); snprintf(out, n, "%s", s); }
 static void s_keyb(void)
 {
     static const char *KR[5] = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "-_.'&" };
@@ -562,18 +574,19 @@ static void rail(void)
 }
 
 /* What goes on the square tile: a short call sign such as 93Q as it is, otherwise the first letter of up to three words. */
-static void initials(const char *name, char *out)
+static void initials(const char *name, char *out)     /* out holds 16 bytes */
 {
-    int k = 0; const char *p = name;
+    int k = 0, o = 0; const char *p = name;
     while (*p == ' ') p++;
     size_t first = strcspn(p, " ");
     if (first >= 2 && first <= 5 && strcspn(p, "0123456789") < first) { snprintf(out, 8, "%.*s", (int)first, p); return; }
     while (*p && k < 3) {
-        if (isalnum((unsigned char)*p)) out[k++] = (char)toupper((unsigned char)*p);
+        const char *q = p; unsigned c = utext_next(&q);
+        if (c >= 128 || isalnum((int)c)) { o += utext_put(out + o, c < 128 ? (unsigned)toupper((int)c) : c); k++; }
         while (*p && *p != ' ' && *p != '-') p++;
         while (*p == ' ' || *p == '-') p++;
     }
-    out[k] = 0;
+    out[o] = 0;
 }
 static void place_line(const Station *s, char *out, size_t n)
 {
@@ -593,16 +606,16 @@ static void now_card(void)
     if (!logo_ready || !logo_full) rrect(cx - 52, y + 18, 104, 104, 12, logo_ready ? C_TEXT : C_SEL);   /* many see-through logos are dark, so they sit on a light tile */
     RadioInfo ri; radio_info(&ri);
     bool active = ri.state != R_IDLE && ri.state != R_FAILED;
-    char f[140], ini[8]; initials(now.name, ini);
+    char f[400], ini[16]; initials(now.name, ini);
     if (logo_ready) GRRLIB_DrawImg(floorf(X(cx)) - ICON_SIDE / 2, y + 18, T_logo, 0, 1, 1, RGBA(255, 255, 255, 255));
     else if (ini[0]) text(F_BOLD, strlen(ini) > 3 ? 30 : 38, ini, cx, y + 70, C_TEXT, "mm"); else icon_c(I_RADIO, cx, y + 70, 52, C_TEXT, 0);
     if (icon_btn(x + w - 48, y + 8, 40, 40, 10, I_STAR, 22, fav_find(&now) >= 0 ? C_ACC : C_BTN)) favorite(&now);
 
-    char l[2][80]; int n = 0;
+    char l[2][WRAP_BYTES]; int n = 0;
     const char *dash = ri.state == R_PLAYING ? strstr(ri.title, " - ") : NULL;
     bool has_song = ri.state == R_PLAYING && ri.title[0];
     if (dash && dash > ri.title && dash[3]) {          /* "Band - Song": the song large, the band under it */
-        char band_name[128]; snprintf(band_name, sizeof band_name, "%.*s", (int)(dash - ri.title), ri.title);
+        char band_name[256]; snprintf(band_name, sizeof band_name, "%.*s", (int)(dash - ri.title), ri.title);
         fit(f, sizeof f, F_BOLD, 22, dash + 3, room); text(F_BOLD, 22, f, cx, y + 186,   /* the pair sits midway between the logo and the buttons */ C_TEXT, "mm");
         fit(f, sizeof f, F_SEMI, 19, band_name, room); text(F_SEMI, 19, f, cx, y + 216, C_DIM, "mm");
     } else if (has_song) {
@@ -721,7 +734,7 @@ static void country_list(void)
 static float message(const char *l1, const char *l2, bool with_button)
 {
     float w = list_w(), cx = list_x() + w / 2;
-    char lines[5][80]; int n = wrap_lines(lines, 5, F_SEMI, 14, l2, w - 24);
+    char lines[5][WRAP_BYTES]; int n = wrap_lines(lines, 5, F_SEMI, 14, l2, w - 24);
     float tall = 22 + (n ? 12 + n * 20 : 0) + (with_button ? 56 : 0), y = TOP_Y + (PANE_H - tall) / 2;
     text(F_BOLD, 18, l1, cx, y + 11, C_TEXT, "mm");
     for (int i = 0; i < n; i++) text(F_SEMI, 14, lines[i], cx, y + 44 + i * 20, C_DIM, "mm");
@@ -812,18 +825,18 @@ static void s_about(void)
 {
     static const char *P[] = {
         "Unofficial app. Stations come from radio-browser.info.",
-        "Fonts: Pacifico, Dosis, Alfa Slab One and Nunito. Icons: Phosphor Icons. Button pictures: Xelu. Hand cursor: drmr, Wii Homebrew Cursors. Sounds: Keyboard Soundpack #1 by unicaegames.",
+        "Fonts: Pacifico, Dosis, Alfa Slab One, Nunito and Noto. Icons: Phosphor Icons. Button pictures: Xelu. Hand cursor: drmr, Wii Homebrew Cursors. Sounds: Keyboard Soundpack #1 by unicaegames.",
         "Music: \"Vibing Over Venus\" by Kevin MacLeod (incompetech.com). CC BY 4.0, creativecommons.org/licenses/by/4.0",
-        "Code: libogc, libfat, GRRLIB, FFmpeg (LGPL 2.1), libogg, Tremor, Opus, FreeType, libpng, libjpeg-turbo, zlib, jansson, Mbed TLS.",
+        "Code: libogc, libfat, GRRLIB, FFmpeg (LGPL 2.1), libogg, Tremor, Opus, FreeType, HarfBuzz, FriBidi (LGPL 2.1), libpng, libjpeg-turbo, zlib, jansson, Mbed TLS.",
         "Version " APP_VERSION " by giggles." };
     bool bk = false; topbar("About", &bk);
     logo(RM - 222, 38, 24);
     if (bk || (pressed & WPAD_BUTTON_B)) { scr = S_SETTINGS; sfx_note(SFX_BACK); return; }
     float y = 0;
-    for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) { char lines[6][80]; y += 19 * wrap_lines(lines, 6, F_SEMI, 14, P[i], CWD) + 8; }
+    for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) { char lines[6][WRAP_BYTES]; y += 19 * wrap_lines(lines, 6, F_SEMI, 14, P[i], CWD) + 8; }
     y = 58 + (382 - (y - 8)) / 2 + 9;                   /* middle of the room between the title and the button hints */
     for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
-        char lines[6][80]; int n = wrap_lines(lines, 6, F_SEMI, 14, P[i], CWD);
+        char lines[6][WRAP_BYTES]; int n = wrap_lines(lines, 6, F_SEMI, 14, P[i], CWD);
         for (int k = 0; k < n; k++) { text(F_SEMI, 14, lines[k], CX, y, C_TEXT, "mm"); y += 19; }
         y += 8;
     }
@@ -904,6 +917,7 @@ int main(int argc, char **argv)
     if (CONF_GetAspectRatio() == CONF_ASPECT_16_9) { W = 854; LM = 43; RM = 811; CX = 427; }
     fit_apply(pad_x(), pad_y()); apply_view();
     FT_Init_FreeType(&ft);
+    utext_init(ft, ROOT "/fonts");
     FT_New_Memory_Face(ft, Pacifico_Regular_ttf, Pacifico_Regular_ttf_size, 0, &faces[F_LOGO]);
     FT_New_Memory_Face(ft, Nunito_Bold_ttf, Nunito_Bold_ttf_size, 0, &faces[F_BOLD]);
     FT_New_Memory_Face(ft, Nunito_SemiBold_ttf, Nunito_SemiBold_ttf_size, 0, &faces[F_SEMI]);

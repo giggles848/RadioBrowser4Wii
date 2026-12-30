@@ -4,6 +4,7 @@
 #include <strings.h>
 #include <ctype.h>
 #include "demux.h"
+#include "utext.h"
 
 static void value(const char *v, char *out, size_t n)
 {
@@ -113,23 +114,16 @@ static int utf8_next(const unsigned char **s)
     *s = p; return c;
 }
 
-void text_latin(const char *in, char *out, size_t outlen)
+void text_clean(const char *in, char *out, size_t outlen)
 {
     const unsigned char *s = (const unsigned char *)in; bool utf = true;
     for (const unsigned char *t = s; *t; ) if (utf8_next(&t) < 0) { utf = false; break; }
     size_t o = 0;
-    while (*s && o + 4 < outlen) {
+    while (*s && o + 5 < outlen) {                      /* room for one whole character and the end */
         int c = utf ? utf8_next(&s) : *s++;
-        const char *rep = NULL;
-        if (c == 0x2018 || c == 0x2019) c = '\'';
-        else if (c == 0x201C || c == 0x201D) c = '"';
-        else if (c == 0x2013 || c == 0x2014 || c == 0x2212) c = '-';
-        else if (c == 0x2026) rep = "...";
-        if (rep) { while (*rep) out[o++] = *rep++; continue; }
         if (c < 32 || (c >= 127 && c < 160)) c = ' ';
-        else if (c > 255) c = '?';
         if (c == ' ' && (!o || out[o - 1] == ' ')) continue;
-        out[o++] = (char)c;
+        o += (size_t)utext_put(out + o, (unsigned)c);
     }
     while (o && out[o - 1] == ' ') o--;
     out[o] = 0;

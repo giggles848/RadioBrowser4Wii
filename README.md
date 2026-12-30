@@ -23,8 +23,11 @@ Needs devkitPPC, libogc, GRRLIB and the libraries in `LIBS` in the Makefile.
 
 ```
 python3 tools/embed.py   # after changing anything in data/
+python3 tools/fonts.py   # fills fonts/, needs fontTools and the Noto font packages
 make
 ```
+
+The fonts folder goes next to boot.dol on the SD card. Without it, names in other writing systems show as "?".
 
 The FFmpeg libraries are built with `libs/ffmpeg/build.sh` and `libs/ffmpeg/tx_trim.patch`.
 

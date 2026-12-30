@@ -23,7 +23,7 @@ CFLAGS		=	-g -O2 -Wall $(MACHDEP) $(INCLUDE) $(EXTRA)
 CXXFLAGS	=	$(CFLAGS)
 LDFLAGS		=	-g $(MACHDEP) -Wl,-Map,$(notdir $@).map -Wl,--wrap=wiiuse_cleanup
 
-LIBS		:=	-lgrrlib -lpngu -lfreetype -lpng -ljpeg -lz -lbz2 -lbrotlidec -lbrotlicommon -lmbedtls -lmbedx509 -lmbedcrypto -lavcodec -lavutil -lopus -lvorbisidec -logg -ljansson -lfat -lwiiuse -lbte -lwiikeyboard -logc -lm
+LIBS		:=	-lgrrlib -lpngu -lharfbuzz -lfreetype -lharfbuzz -lfribidi -lpng -ljpeg -lz -lbz2 -lbrotlidec -lbrotlicommon -lmbedtls -lmbedx509 -lmbedcrypto -lavcodec -lavutil -lopus -lvorbisidec -logg -ljansson -lfat -lwiiuse -lbte -lwiikeyboard -logc -lstdc++ -lm
 # Folder of the GRRLIB source tree that holds grrlib.h. Override with: make GRRLIB=/path/to/GRRLIB/GRRLIB
 GRRLIB		?=	$(CURDIR)/../GRRLIB/GRRLIB
 LIBDIRS		:=	$(CURDIR)/libs/mbedtls $(CURDIR)/libs/ffmpeg $(PORTLIBS) $(GRRLIB)
@@ -55,7 +55,7 @@ export OFILES	:=	$(OFILES_BIN) $(OFILES_SOURCES)
 export HFILES := $(addsuffix .h,$(subst .,_,$(BINFILES)))
 
 export INCLUDE	:=	$(foreach dir,$(INCLUDES), -iquote $(CURDIR)/$(dir)) \
-					$(foreach dir,$(LIBDIRS),-I$(dir)/include) -I$(GRRLIB) -I$(PORTLIBS_PATH)/ppc/include/freetype2 \
+					$(foreach dir,$(LIBDIRS),-I$(dir)/include) -I$(GRRLIB) -I$(PORTLIBS_PATH)/ppc/include/freetype2 -I$(PORTLIBS_PATH)/ppc/include/harfbuzz -I$(PORTLIBS_PATH)/ppc/include/fribidi \
 					$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
 					-I$(CURDIR)/$(BUILD) \
 					-I$(LIBOGC_INC)

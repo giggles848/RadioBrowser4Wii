@@ -39,6 +39,23 @@ static const Glyph *get_glyph(int f, int sz, unsigned char ch)
     return g;
 }
 
+/* Plain Latin text is built from the saved glyphs. Anything else goes through utext. */
+static bool plain_text(int f, const char *s)
+{
+    while (*s) {
+        unsigned c = utext_next(&s);
+        if (c > 255 || !FT_Get_Char_Index(faces[f], c)) return false;
+    }
+    return true;
+}
+static int layout_text(int f, int sz, const char *s, UGlyph *g, int *width)
+{
+    int n = utext_layout(faces[f], sz, s, g, UTEXT_MAX * 2, width);
+    cur_face = -1;                                     /* utext sets sizes itself */
+    return n;
+}
+static UGlyph shaped[UTEXT_MAX * 2];
+
 /* Text widths are remembered too, by (font, size, text). */
 typedef struct { unsigned long long key; short w; } WEnt;
 static WEnt wcache[2048];
@@ -51,7 +68,8 @@ static float tw(int f, int sz, const char *s)
     WEnt *e = &wcache[(k >> 7) & 2047];
     if (e->key == k) return e->w;
     int w = 0;
-    for (const char *p = s; *p; p++) w += get_glyph(f, sz, (unsigned char)*p)->adv;
+    if (plain_text(f, s)) for (const char *p = s; *p; ) w += get_glyph(f, sz, (unsigned char)utext_next(&p))->adv;
+    else layout_text(f, sz, s, shaped, &w);
     e->key = k; e->w = (short)w;
     return w;
 }
@@ -62,13 +80,14 @@ static void fit(char *out, size_t cap, int f, int sz, const char *s, float maxw)
     if (tw(f, sz, out) <= maxw) return;
     size_t n = strlen(out);
     while (n > 1) {
-        n--;
-        char t[96]; snprintf(t, sizeof t, "%.*s...", (int)n, s);
+        n = utext_cut(s, n - 1);
+        if (!n) break;
+        char t[400]; snprintf(t, sizeof t, "%.*s...", (int)n, s);
         if (tw(f, sz, t) <= maxw) { snprintf(out, cap, "%s", t); return; }
     }
 }
 
-typedef struct { u32 hash; u8 f, sz; char *s; GRRLIB_texImg *tex; int w, h, asc; } TEnt;
+typedef struct { u32 hash; u8 f, sz; char *s; GRRLIB_texImg *tex; int w, h, asc, pad; } TEnt;
 #define MAXT 420
 static TEnt tcache[MAXT];
 static int ntc = 0;
@@ -86,6 +105,18 @@ static void tcache_purge(void)
     ntc = 0;
 }
 
+/* Adds one glyph picture to a text texture, keeping the stronger pixel where two overlap. */
+static void blit_glyph(GRRLIB_texImg *t, int bw, int bh, int x, int y, const unsigned char *bm, int pitch, int w, int h)
+{
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++) {
+            int px = x + c, py = y + r;
+            if (px < 0 || py < 0 || px >= bw || py >= bh) continue;
+            unsigned a = bm[r * pitch + c];
+            if (a && a > (GRRLIB_GetPixelFromtexImg(px, py, t) & 0xFF)) GRRLIB_SetPixelTotexImg(px, py, t, 0xFFFFFF00 | a);
+        }
+}
+
 static TEnt *tget(int f, int sz, const char *s)
 {
     u32 h = hash_str(s, f, sz);
@@ -97,27 +128,36 @@ static TEnt *tget(int f, int sz, const char *s)
     FT_Face face = faces[f];
     int asc = (face->size->metrics.ascender + 63) >> 6;
     int desc = (-face->size->metrics.descender + 63) >> 6;
-    int width = (int)tw(f, sz, s) + 10;
-    int bw = (width + 3) & ~3, bh = ((asc + desc + 2) + 3) & ~3;
+    bool plain = plain_text(f, s);
+    int count = 0, width = 0;
+    if (plain) width = (int)tw(f, sz, s);
+    else count = layout_text(f, sz, s, shaped, &width);
+    width += 10;
+    int pad = plain ? 0 : sz / 2;                  /* some scripts reach above and below the Latin line */
+    set_face(f, sz);
+    int bw = (width + 3) & ~3, bh = ((asc + desc + 2 + 2 * pad) + 3) & ~3;
     GRRLIB_texImg *t = GRRLIB_CreateEmptyTexture(bw, bh);
     if (!t) return NULL;
     for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) GRRLIB_SetPixelTotexImg(x, y, t, 0xFFFFFF00);
     int pen = 3;
-    for (const char *p = s; *p; p++) {
-        const Glyph *g = get_glyph(f, sz, (unsigned char)*p);
-        int gx = pen + g->left, gy = asc - g->top;
-        for (int r = 0; r < g->h; r++)
-            for (int c = 0; c < g->w; c++) {
-                int px = gx + c, py = gy + r;
-                if (px < 0 || py < 0 || px >= bw || py >= bh) continue;
-                unsigned a = g->bm[r * g->w + c];
-                if (a) GRRLIB_SetPixelTotexImg(px, py, t, 0xFFFFFF00 | a);
-            }
-        pen += g->adv;
+    if (plain) {
+        for (const char *p = s; *p; ) {
+            const Glyph *g = get_glyph(f, sz, (unsigned char)utext_next(&p));
+            blit_glyph(t, bw, bh, pen + g->left, asc - g->top, g->bm, g->w, g->w, g->h);
+            pen += g->adv;
+        }
+    } else {
+        for (int i = 0; i < count; i++) {
+            if (FT_Load_Glyph(shaped[i].face, shaped[i].glyph, FT_LOAD_RENDER)) continue;
+            FT_GlyphSlot sl = shaped[i].face->glyph;
+            blit_glyph(t, bw, bh, 3 + shaped[i].x + sl->bitmap_left, pad + asc - sl->bitmap_top - shaped[i].y,
+                       sl->bitmap.buffer, sl->bitmap.pitch, sl->bitmap.width, sl->bitmap.rows);
+        }
+        pen += width - 10;
     }
     GRRLIB_FlushTex(t);
     TEnt *e = &tcache[ntc++];
-    e->hash = h; e->f = f; e->sz = sz; e->s = strdup(s); e->tex = t; e->w = pen; e->h = asc + desc; e->asc = asc;
+    e->hash = h; e->f = f; e->sz = sz; e->s = strdup(s); e->tex = t; e->w = pen; e->h = asc + desc; e->asc = asc; e->pad = pad;
     return e;
 }
 
@@ -184,7 +224,7 @@ static void text(int f, int sz, const char *s, float x, float y, u32 col, const 
     float dx = x, dy = y;
     if (anchor[0] == 'm') dx -= e->w / 2.0f; else if (anchor[0] == 'r') dx -= e->w;
     if (anchor[1] == 'm') dy -= e->h / 2.0f; else if (anchor[1] == 's') dy -= e->asc;
-    GRRLIB_DrawImg(floorf(X(dx) - 1), floorf(dy), e->tex, 0, 1, 1, col);
+    GRRLIB_DrawImg(floorf(X(dx) - 1), floorf(dy - e->pad), e->tex, 0, 1, 1, col);
 }
 
 /* ------------------------------------------------------------------ input */
