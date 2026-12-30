@@ -15,7 +15,7 @@
 bool store_init(void);                 /* mounts the SD card; false if there is none */
 bool store_ok(void);
 void settings_save(void);
-extern int set_clicks, set_rumble, set_padx, set_pady, set_volume, set_music;
+extern int set_clicks, set_rumble, set_padx, set_pady, set_volume, set_music, set_clock24;
 
 extern Station favs[MAX_SAVED], links[MAX_SAVED];
 extern int nfavs, nlinks;

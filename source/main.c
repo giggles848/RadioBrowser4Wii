@@ -465,6 +465,8 @@ static void toggle_play(void)
     if (ri.state != R_IDLE && ri.state != R_FAILED) radio_stop(); else play_current();
     sfx_note(SFX_SELECT);
 }
+/* Until it is picked in Settings, the clock is 24 hour on European consoles and 12 hour elsewhere. */
+static bool clock_24h(void) { return set_clock24 >= 0 ? set_clock24 == 1 : CONF_GetRegion() == CONF_REGION_EU; }
 static float rail_w(void) { return W > 700 ? 64 : 56; }
 static float list_x(void) { return LM + rail_w() + 10; }
 static float list_w(void) { return W > 700 ? 300 : 204; }
@@ -489,7 +491,7 @@ static void rail(void)
     time_t now_s = time(NULL); struct tm *tmv = localtime(&now_s);
     if (tmv) {
         char t[12]; int h = tmv->tm_hour % 12;
-        if (CONF_GetRegion() == CONF_REGION_EU) snprintf(t, sizeof t, "%d:%02d", tmv->tm_hour, tmv->tm_min);   /* 24 hour, like the Wii Menu there */
+        if (clock_24h()) snprintf(t, sizeof t, "%d:%02d", tmv->tm_hour, tmv->tm_min);
         else snprintf(t, sizeof t, "%d:%02d", h ? h : 12, tmv->tm_min);
         text(F_BOLD, 18, t, x + w / 2, TOP_Y + 14, C_TEXT, "mm");
     }
@@ -735,11 +737,13 @@ static void s_settings(void)
     if (row_btn(y, set_music ? "On" : "Off", set_music ? 1 : 0)) { set_music = !set_music; settings_save(); sfx_note(SFX_TOGGLE); }
     y += 52; settings_row(y, "Vibration");
     if (row_btn(y, set_rumble ? "On" : "Off", set_rumble ? 1 : 0)) { set_rumble = !set_rumble; settings_save(); sfx_note(SFX_TOGGLE); }
+    y += 52; settings_row(y, "Clock");
+    if (row_btn(y, clock_24h() ? "24 hour" : "12 hour", 0)) { set_clock24 = !clock_24h(); settings_save(); sfx_note(SFX_TOGGLE); }
     y += 52; settings_row(y, "Screen size");
     if (row_btn(y, "Adjust", 0)) { fit_px = pad_x(); fit_py = pad_y(); scr = S_FIT; sfx_note(SFX_PAGE); }
     y += 52; settings_row(y, "About and credits");
     if (row_btn(y, "Open", 0)) { scr = S_ABOUT; sfx_note(SFX_PAGE); }
-    y += 62;
+    y += 58;
     text(F_SEMI, 13, "Favorites and links are saved on the SD card.", LM, y, C_DIM, "lm");
     hint("A Select   B Back");
 }
