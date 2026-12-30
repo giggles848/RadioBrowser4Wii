@@ -753,7 +753,7 @@ static void s_about(void)
         "Unofficial app. Stations come from radio-browser.info.",
         "Playing a station from the list counts as a listen on Radio Browser.",
         "Fonts: Pacifico, Dosis, Alfa Slab One and Nunito. Icons: Phosphor Icons. Button pictures: Xelu. Hand cursor: drmr, Wii Homebrew Cursors. Sounds: Keyboard Soundpack #1 by unicaegames.",
-        "Music: \"Electrodoodle\" by Kevin MacLeod (incompetech.com), CC BY 4.0.",
+        "Music: \"Vibing Over Venus\" by Kevin MacLeod (incompetech.com). CC BY 4.0, creativecommons.org/licenses/by/4.0. Converted to Ogg and made louder.",
         "Code: libogc, libfat, GRRLIB, FFmpeg (LGPL 2.1), libogg, Tremor, Opus, FreeType, libpng, zlib, jansson, Mbed TLS. Root certificates from the Mozilla CA store. The full list is in THIRD-PARTY.txt.",
         "Version " APP_VERSION " by giggles." };
     bool bk = false; topbar("About", &bk);

@@ -28,7 +28,7 @@ The FFmpeg libraries are built with `libs/ffmpeg/build.sh` and `libs/ffmpeg/tx_t
 
 ## Music
 
-"Electrodoodle" by Kevin MacLeod (incompetech.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+"Vibing Over Venus" by Kevin MacLeod (incompetech.com), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Converted to Ogg Vorbis and made louder.
 
 ## AI disclosure
 

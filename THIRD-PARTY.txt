@@ -63,10 +63,10 @@ Alfa Slab One (SIL Open Font License 1.1), used for the 4 in the logo, copyright
 Nunito Bold and SemiBold (SIL Open Font License 1.1), used for everything
   else, copyright The Nunito Project Authors.
 
-Menu music: "Electrodoodle" by Kevin MacLeod (incompetech.com). Licensed
+Menu music: "Vibing Over Venus" by Kevin MacLeod (incompetech.com). Licensed
   under Creative Commons: By Attribution 4.0,
   https://creativecommons.org/licenses/by/4.0/
-  Converted to Ogg Vorbis and made quieter. It is not covered by the MIT
+  Converted to Ogg Vorbis and made louder. It is not covered by the MIT
   license that applies to the code.
 
 Typing sounds: six of the single keypress recordings from "Keyboard Soundpack
