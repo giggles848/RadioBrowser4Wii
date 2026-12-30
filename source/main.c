@@ -268,7 +268,16 @@ static void load_tab(void)                            /* fetches whatever the op
     else if (tab == T_SEARCH) ask(query_kind, query);
 }
 
-static GRRLIB_texImg *T_logo; static bool logo_ready;
+static GRRLIB_texImg *T_logo; static bool logo_ready, logo_full;   /* full: a solid picture that covers the whole tile */
+/* How much of a pixel lies inside a tile with corners of radius 12, from 0 to 1. */
+static float corner(int x, int y)
+{
+    float px = x + 0.5f, py = y + 0.5f, r = 12;
+    float dx = px < r ? r - px : px > ICON_SIDE - r ? px - (ICON_SIDE - r) : 0;
+    float dy = py < r ? r - py : py > ICON_SIDE - r ? py - (ICON_SIDE - r) : 0;
+    float in = r + 0.5f - sqrtf(dx * dx + dy * dy);
+    return in < 0 ? 0 : in > 1 ? 1 : in;
+}
 static void logo_update(void)                         /* once a frame */
 {
     static char asked[256]; static int seen;
@@ -283,8 +292,12 @@ static void logo_update(void)                         /* once a frame */
     if (seen == logo_want_n && logo_got_ok) {
         if (!T_logo) T_logo = GRRLIB_CreateEmptyTexture(ICON_SIDE, ICON_SIDE);
         if (T_logo) {
+            const int m = ICON_SIDE / 2, e = ICON_SIDE - 1;
+            const int side[4] = { m, e * ICON_SIDE + m, m * ICON_SIDE, m * ICON_SIDE + e };     /* middle of each edge */
+            logo_full = true;
+            for (int i = 0; i < 4; i++) if (logo_px[side[i] * 4 + 3] < 250) logo_full = false;
             for (int y = 0; y < ICON_SIDE; y++)
-                for (int x = 0; x < ICON_SIDE; x++) { const unsigned char *p = logo_px + (y * ICON_SIDE + x) * 4; GRRLIB_SetPixelTotexImg(x, y, T_logo, RGBA(p[0], p[1], p[2], p[3])); }
+                for (int x = 0; x < ICON_SIDE; x++) { const unsigned char *p = logo_px + (y * ICON_SIDE + x) * 4; GRRLIB_SetPixelTotexImg(x, y, T_logo, RGBA(p[0], p[1], p[2], (int)(p[3] * corner(x, y) + 0.5f))); }
             GRRLIB_FlushTex(T_logo); GX_InvalidateTexAll();
             logo_ready = true;
         }
@@ -577,11 +590,11 @@ static void now_card(void)
         text(F_BOLD, 22, "Nothing playing", cx, y + 244, C_TEXT, "mm");
         return;
     }
-    rrect(cx - 52, y + 18, 104, 104, 12, logo_ready ? C_TEXT : C_SEL);   /* many logos are dark, so they sit on a light tile */
+    if (!logo_ready || !logo_full) rrect(cx - 52, y + 18, 104, 104, 12, logo_ready ? C_TEXT : C_SEL);   /* many see-through logos are dark, so they sit on a light tile */
     RadioInfo ri; radio_info(&ri);
     bool active = ri.state != R_IDLE && ri.state != R_FAILED;
     char f[140], ini[8]; initials(now.name, ini);
-    if (logo_ready) GRRLIB_DrawImg(floorf(X(cx)) - ICON_SIDE / 2, y + 22, T_logo, 0, 1, 1, RGBA(255, 255, 255, 255));
+    if (logo_ready) GRRLIB_DrawImg(floorf(X(cx)) - ICON_SIDE / 2, y + 18, T_logo, 0, 1, 1, RGBA(255, 255, 255, 255));
     else if (ini[0]) text(F_BOLD, strlen(ini) > 3 ? 30 : 38, ini, cx, y + 70, C_TEXT, "mm"); else icon_c(I_RADIO, cx, y + 70, 52, C_TEXT, 0);
     if (icon_btn(x + w - 48, y + 8, 40, 40, 10, I_STAR, 22, fav_find(&now) >= 0 ? C_ACC : C_BTN)) favorite(&now);
 
