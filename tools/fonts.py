@@ -6,6 +6,8 @@ source/fonttable.h, a list saying which file holds which characters.
 
 Needs the fontTools module and the Noto fonts (Debian or Ubuntu packages
 fonts-noto-core and fonts-noto-cjk).  Run it from the project folder.
+Newer fonts from https://github.com/notofonts/notofonts.github.io can be put in
+noto-extra/, and are used in place of the packaged ones of the same name.
 """
 import glob, os, shutil
 from fontTools.ttLib import TTFont
@@ -13,18 +15,21 @@ from fontTools import unicodedata
 
 CORE = "/usr/share/fonts/truetype/noto"
 CJK = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
-SKIP = ("Display", "Mono", "Unjoined", "Looped", "Kufi", "Naskh", "Nastaliq", "Rashi", "SignWriting",
+SKIP = ("Display", "Mono", "Unjoined", "Looped", "Kufi", "Naskh", "Nastaliq", "Rashi", 
         "TifinaghA", "TifinaghG", "TifinaghH", "TifinaghR", "TifinaghS", "TifinaghT", "TraditionalNushu")
 FIRST = ["NotoSans", "NotoSansArabic", "NotoSansHebrew", "NotoSansDevanagari", "NotoSansBengali", "NotoSansThai"]
 
+EXTRA = "noto-extra"
+
 def best(family):
-    for weight in ("Bold", "Regular"):
-        p = f"{CORE}/{family}-{weight}.ttf"
-        if os.path.exists(p):
-            return p
+    for folder in (EXTRA, CORE):
+        for weight in ("Bold", "Regular"):
+            p = f"{folder}/{family}-{weight}.ttf"
+            if os.path.exists(p):
+                return p
 
 def families(prefix):
-    names = {os.path.basename(p).split("-")[0] for p in glob.glob(f"{CORE}/{prefix}*.ttf")}
+    names = {os.path.basename(p).split("-")[0] for d in (CORE, EXTRA) for p in glob.glob(f"{d}/{prefix}*.ttf")}
     return sorted(n for n in names if not any(s in n for s in SKIP))
 
 order = FIRST + [f for f in families("NotoSans") if f not in FIRST]
