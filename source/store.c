@@ -10,8 +10,8 @@
 #include "store.h"
 
 int set_clicks = 1, set_rumble = 1, set_padx = -1, set_pady = -1, set_volume = 4, set_music = 1, set_clock24 = -1;   /* -1: follow the console region */
-Station favs[MAX_SAVED], links[MAX_SAVED];
-int nfavs, nlinks;
+Station favs[MAX_SAVED];
+int nfavs;
 static bool sd_ok;
 
 static void save_list(const char *path, const Station *l, int n)
@@ -62,7 +62,6 @@ bool store_init(void)
         fclose(f);
     }
     nfavs = load_list(ROOT "/favorites.json", favs, MAX_SAVED);
-    nlinks = load_list(ROOT "/links.json", links, MAX_SAVED);
     return true;
 }
 bool store_ok(void) { return sd_ok; }
@@ -88,37 +87,4 @@ bool fav_toggle(const Station *s)
     else if (nfavs < MAX_SAVED) favs[nfavs++] = copy;
     save_list(ROOT "/favorites.json", favs, nfavs);
     return i < 0 && nfavs > 0 && fav_find(&copy) >= 0;
-}
-
-static void host_name(const char *url, char *out, size_t n)
-{
-    const char *p = strstr(url, "://"); p = p ? p + 3 : url;
-    size_t k = strcspn(p, ":/?"); if (k >= n) k = n - 1;
-    memcpy(out, p, k); out[k] = 0;
-}
-bool link_add(const char *url)
-{
-    Station s; memset(&s, 0, sizeof s);
-    bool scheme = !strncasecmp(url, "http://", 7) || !strncasecmp(url, "https://", 8);
-    if (!url[0] || strchr(url, ' ') || nlinks >= MAX_SAVED) return false;
-    if (!scheme && (strstr(url, "://") || !strchr(url, '.'))) return false;
-    if (snprintf(s.url, sizeof s.url, "%s%s", scheme ? "" : "http://", url) >= (int)sizeof s.url) return false;
-    host_name(s.url, s.name, sizeof s.name);
-    if (!s.name[0]) return false;
-    for (int i = 0; i < nlinks; i++) if (!strcmp(links[i].url, s.url)) return true;
-    links[nlinks++] = s; save_list(ROOT "/links.json", links, nlinks);
-    return true;
-}
-void link_remove(int i)
-{
-    if (i < 0 || i >= nlinks) return;
-    memmove(links + i, links + i + 1, (size_t)(nlinks - i - 1) * sizeof *links); nlinks--;
-    save_list(ROOT "/links.json", links, nlinks);
-}
-void link_rename(const char *url, const char *name)
-{
-    for (int i = 0; i < nlinks; i++) {
-        char h[72]; host_name(links[i].url, h, sizeof h);
-        if (!strcmp(links[i].url, url) && !strcmp(links[i].name, h) && name[0]) { snprintf(links[i].name, sizeof links[i].name, "%s", name); save_list(ROOT "/links.json", links, nlinks); }
-    }
 }

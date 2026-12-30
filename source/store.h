@@ -1,4 +1,4 @@
-/* Settings, favorites and added links, all under apps/radiobrowser4wii on the SD card. */
+/* Settings, favorites, all under apps/radiobrowser4wii on the SD card. */
 #ifndef STORE_H
 #define STORE_H
 #include <stdbool.h>
@@ -17,11 +17,8 @@ bool store_ok(void);
 void settings_save(void);
 extern int set_clicks, set_rumble, set_padx, set_pady, set_volume, set_music, set_clock24;
 
-extern Station favs[MAX_SAVED], links[MAX_SAVED];
-extern int nfavs, nlinks;
+extern Station favs[MAX_SAVED];
+extern int nfavs;
 int  fav_find(const Station *s);       /* index, or -1 */
 bool fav_toggle(const Station *s);     /* true if it is a favorite afterwards */
-bool link_add(const char *url);        /* false if it is not a web address or the list is full */
-void link_remove(int i);
-void link_rename(const char *url, const char *name);   /* gives a new link the name the station sends */
 #endif

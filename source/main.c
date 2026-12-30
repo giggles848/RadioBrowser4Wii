@@ -133,7 +133,7 @@ static int wrap_lines(char lines[][WRAP_BYTES], int maxl, int f, int sz, const c
 
 /* ------------------------------------------------------------------ app state */
 enum { S_LIST, S_KEYB, S_SETTINGS, S_ABOUT, S_FIT };
-enum { T_POPULAR, T_VOTED, T_GENRES, T_COUNTRIES, T_FAVS, T_LINKS, T_SEARCH };
+enum { T_POPULAR, T_VOTED, T_GENRES, T_COUNTRIES, T_FAVS, T_SEARCH };
 #define Q_COUNTRIES 100
 static int scr = S_LIST, tab = T_POPULAR;
 static bool running = true; static int exit_kind; static bool menu_open, exit_confirm;
@@ -152,7 +152,6 @@ static char query[200]; static int query_kind = Q_NAME;
 
 static Station now; static bool have_now;               /* the station last chosen */
 static Station queue[MAX_STATIONS]; static int nqueue, qi;     /* the list it came from, for previous and next */
-static int remove_armed = -1;                 /* the link whose bin was pressed once */
 
 /* ------------------------------------------------------------------ the database, asked in the background */
 typedef struct { int kind; char arg[200]; } Req;
@@ -326,19 +325,18 @@ static void choose(const Station *list, int n, int i)
 {
     if (n > MAX_STATIONS) n = MAX_STATIONS;
     memmove(queue, list, (size_t)n * sizeof *queue); nqueue = n; qi = i;
-    now = queue[i]; have_now = true; remove_armed = -1;
+    now = queue[i]; have_now = true;
     play_current();
 }
 static void step_station(int d)
 {
     if (nqueue < 2) return;
-    qi = (qi + d + nqueue) % nqueue; now = queue[qi]; remove_armed = -1;
+    qi = (qi + d + nqueue) % nqueue; now = queue[qi];
     play_current(); sfx_note(SFX_PAGE);
 }
 static const char *current_list(const Station **l, int *n)     /* returns a heading for the list */
 {
     if (tab == T_FAVS) { *l = favs; *n = nfavs; return "Favorites"; }
-    if (tab == T_LINKS) { *l = links; *n = nlinks; return "My links"; }
     *l = results; *n = nresults; return "";
 }
 static void volume_step(int d)
@@ -452,23 +450,17 @@ static void s_fit(void)
     if (ch) { fit_apply(fit_px, fit_py); apply_view(); sfx_note(SFX_PAGE); }
     hint("A Select   B Cancel");
 }
-/* ------------------------------------------------------------------ on-screen keyboard, for searching and for adding a link */
-static char kb_buf[200]; static bool kb_shift, kb_url;
-static void kb_open(bool url) { kb_url = url; snprintf(kb_buf, sizeof kb_buf, "%s", url ? "" : query); kb_shift = false; scr = S_KEYB; }
+/* ------------------------------------------------------------------ on-screen keyboard, for searching */
+static char kb_buf[200]; static bool kb_shift;
+static void kb_open(void) { snprintf(kb_buf, sizeof kb_buf, "%s", query); kb_shift = false; scr = S_KEYB; }
 static void kb_finish(void)
 {
-    if (kb_url) {
-        if (!kb_buf[0]) { scr = S_LIST; return; }
-        if (!link_add(kb_buf)) { say("That is not a web address"); return; }
-        if (!store_ok()) say("No SD card: this link will not be saved");
-        scr = S_LIST; page = nlinks / 6; sfx_note(SFX_PAGE); return;
-    }
     if (!kb_buf[0]) { scr = S_LIST; return; }
     snprintf(query, sizeof query, "%s", kb_buf); tab = T_SEARCH; scr = S_LIST; load_tab(); sfx_note(SFX_PAGE);
 }
 static void kb_add(char c)
 {
-    size_t l = strlen(kb_buf), max = kb_url ? sizeof kb_buf - 1 : sizeof query - 1;
+    size_t l = strlen(kb_buf), max = sizeof query - 1;
     char u[5]; int k = utext_put(u, (unsigned char)c);        /* a USB keyboard can send Latin-1 letters */
     if (l + k <= max) { memcpy(kb_buf + l, u, k); kb_buf[l + k] = 0; sfx_note(SFX_KEY); }
 }
@@ -477,15 +469,15 @@ static void tail_fit(char *out, size_t n, int f, int sz, const char *s, float ma
 static void s_keyb(void)
 {
     static const char *KR[5] = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "-_.'&" };
-    bool bk = false; topbar(kb_url ? "Add a link" : "Search", &bk);
+    bool bk = false; topbar("Search", &bk);
     if (bk || (pressed & WPAD_BUTTON_B)) { scr = S_LIST; sfx_note(SFX_BACK); return; }
     for (int i = 0; i < kq_n; i++) {
         u16 c = kq[i];
         if (c == KS_BackSpace) kb_del();
         else if (c == KS_Return || c == KS_KP_Enter) { kb_finish(); return; }
-        else if (c >= 32 && c < 127 && !(kb_url && c == ' ')) kb_add((char)c);
+        else if (c >= 32 && c < 127) kb_add((char)c);
     }
-    if (!kb_url) {
+    {
         static const char *SM[3] = { "Name", "Genre", "State" }; static const int SK[3] = { Q_NAME, Q_TAG, Q_REGION };
         float all = tw(F_SEMI, 14, "Search by") + 12 - 8; for (int i = 0; i < 3; i++) all += button_w(SM[i], false) + 8;
         float x = CX - all / 2; text(F_SEMI, 14, "Search by", x, 92, C_TEXT, "lm"); x += tw(F_SEMI, 14, "Search by") + 12;
@@ -497,7 +489,7 @@ static void s_keyb(void)
     bool phys_shift = kbd_shift_down();
     float gap = 7, kw = (CWD - 9 * gap) / 10, kh = 34, y0 = 170;
     for (int r = 0; r < 5; r++) {
-        const char *row = r == 4 && kb_url ? "-_.:/?=&%~" : KR[r];
+        const char *row = KR[r];
         float off = (10 - (int)strlen(row)) * (kw + gap) / 2;      /* every row of keys is centered */
         for (int c = 0; row[c]; c++) {
             float x = LM + off + c * (kw + gap), y = y0 + r * 41; bool hv = hit(x, y, kw, kh), lk = kbd_lit_ch(row[c]);
@@ -507,12 +499,12 @@ static void s_keyb(void)
             if (click(x, y, kw, kh)) kb_add(ch[0]);
         }
     }
-    float y = y0 + 5 * 41 + 4, x = CX - (kb_url ? 100 + 8 + 112 + 8 + 130 : 100 + 8 + 140 + 8 + 112 + 8 + 130) / 2;
+    float y = y0 + 5 * 41 + 4, x = CX - (100 + 8 + 140 + 8 + 112 + 8 + 130) / 2;
     if (button(x, y, 100, 36, "Shift", I_SHIFT, kb_shift || phys_shift)) kb_shift = !kb_shift; x += 108;
-    if (!kb_url) { if (button(x, y, 140, 36, "Space", -1, kbd_lit_sym(' ', 0))) kb_add(' '); x += 148; }
+    { if (button(x, y, 140, 36, "Space", -1, kbd_lit_sym(' ', 0))) kb_add(' '); x += 148; }
     if (button(x, y, 112, 36, "Delete", I_BKSP, kbd_lit_sym(KS_BackSpace, 0)) || (pressed & WPAD_BUTTON_MINUS)) kb_del();
     x += 120;
-    { const char *l = kb_url ? "Add" : "Search"; if (button(x, y, 130, 36, l, kb_url ? I_PLUS : I_SEARCH, true) || (pressed & WPAD_BUTTON_PLUS)) kb_finish(); }
+    if (button(x, y, 130, 36, "Search", I_SEARCH, true) || (pressed & WPAD_BUTTON_PLUS)) kb_finish();
     hint(kbd_seen ? "Type on the keyboard   Enter Done   Esc Cancel" : "A Type   - Delete   + Done   B Cancel");
 }
 
@@ -549,7 +541,7 @@ static void set_tab(int t)
 {
     if (t == tab) { if (t == T_GENRES && genre >= 0) genre = -1; else if (t == T_COUNTRIES && country >= 0) country = -1; else return; }
     else tab = t;
-    remove_armed = -1; load_tab(); sfx_note(SFX_PAGE);
+    load_tab(); sfx_note(SFX_PAGE);
 }
 static void rail(void)
 {
@@ -569,7 +561,7 @@ static void rail(void)
     float b = w - 8, bx = x + 4;
     if (icon_btn(bx, TOP_Y + 54, b, 52, 24, I_RADIO, 28, tab != T_FAVS ? C_BTN : 0) && tab == T_FAVS) set_tab(T_POPULAR);
     if (icon_btn(bx, TOP_Y + 139, b, 52, 24, I_STAR, 28, tab == T_FAVS ? C_BTN : 0)) set_tab(T_FAVS);
-    if (icon_btn(bx, TOP_Y + 225, b, 52, 24, I_SEARCH, 28, 0) || (pressed & WPAD_BUTTON_1)) { kb_open(false); sfx_note(SFX_PAGE); }
+    if (icon_btn(bx, TOP_Y + 225, b, 52, 24, I_SEARCH, 28, 0) || (pressed & WPAD_BUTTON_1)) { kb_open(); sfx_note(SFX_PAGE); }
     if (icon_btn(bx, TOP_Y + 310, b, 52, 24, I_GEAR, 28, 0)) { scr = S_SETTINGS; sfx_note(SFX_PAGE); }
 }
 
@@ -647,26 +639,15 @@ static void now_card(void)
 static void station_row(const Station *l, int n, int i, int k)
 {
     const Station *s = &l[i]; float x = list_x() + 8, y = ROW_Y + k * ROW_STEP, w = list_w() - 16;
-    bool link = tab == T_LINKS, hv = hit(x, y, w - (link ? 42 : 0), ROW_H), playing = have_now && !strcmp(now.url, s->url);
+    bool hv = hit(x, y, w, ROW_H), playing = have_now && !strcmp(now.url, s->url);
     if (hv) peek = i;
     if (hv || playing) rrect(x, y, w, ROW_H, 9, hv ? C_TEXT : C_SEL);
     u32 tc = hv ? C_DARK : C_TEXT;
     float room = w - 24;
-    if (link) room -= 44;
-    else {
-        if (playing) { circ(x + w - 14, y + ROW_H / 2, 5, C_ACC); room -= 16; }
-        if (tab != T_FAVS && fav_find(s) >= 0) { icon_c(I_STAR, x + w - (playing ? 34 : 16), y + ROW_H / 2, 14, hv ? C_DARK : C_ACC, 0); room -= 20; }
-    }
+    if (playing) { circ(x + w - 14, y + ROW_H / 2, 5, C_ACC); room -= 16; }
+    if (tab != T_FAVS && fav_find(s) >= 0) { icon_c(I_STAR, x + w - (playing ? 34 : 16), y + ROW_H / 2, 14, hv ? C_DARK : C_ACC, 0); room -= 20; }
     char f[80]; fit(f, sizeof f, F_BOLD, 16, s->name, room); text(F_BOLD, 16, f, x + 12, y + ROW_H / 2, tc, "lm");
-    if (link) {
-        bool armed = remove_armed == i;
-        if (icon_btn(x + w - 40, y + 8, 34, 34, 8, I_TRASH, 19, armed ? C_ACC : C_BTN)) {
-            if (!armed) { remove_armed = i; say("Press the bin again to remove this link"); }
-            else { if (playing) { radio_stop(); have_now = false; } link_remove(i); remove_armed = -1; say("Link removed"); }
-            return;
-        }
-    }
-    if (click(x, y, w - (link ? 42 : 0), ROW_H)) { choose(l, n, i); sfx_note(SFX_SELECT); }
+    if (click(x, y, w, ROW_H)) { choose(l, n, i); sfx_note(SFX_SELECT); }
 }
 static void pager(float cx, int *pg, int pages)
 {
@@ -683,16 +664,16 @@ static void pager(float cx, int *pg, int pages)
     }
     if (pressed & WPAD_BUTTON_PLUS) d = 1;
     if (pressed & WPAD_BUTTON_MINUS) d = -1;
-    if (d && *pg + d >= 0 && *pg + d < pages) { *pg += d; remove_armed = -1; sfx_note(SFX_PAGE); }
+    if (d && *pg + d >= 0 && *pg + d < pages) { *pg += d; sfx_note(SFX_PAGE); }
 }
 /* the sections, spread across the whole width */
 static void bottom_bar(void)
 {
     band(384, 96 + my, C_DARK);
-    static const char *TN[5] = { "Popular", "Voted", "Genres", "Countries", "My links" };
-    static const int TI[5] = { T_POPULAR, T_VOTED, T_GENRES, T_COUNTRIES, T_LINKS };
-    float x0 = LM, seg = (RM - x0) / 5; int sz = 16;
-    for (int i = 0; i < 5; i++) {
+    static const char *TN[4] = { "Popular", "Voted", "Genres", "Countries" };
+    static const int TI[4] = { T_POPULAR, T_VOTED, T_GENRES, T_COUNTRIES };
+    float x0 = LM, seg = (RM - x0) / 4; int sz = 16;
+    for (int i = 0; i < 4; i++) {
         float x = x0 + i * seg; bool hv = hit(x, 389, seg, 46), on = TI[i] == tab;
         if (hv) rrect(x + 1, 393, seg - 2, 38, 8, C_TEXT);
         text(F_BOLD, sz, TN[i], x + seg / 2, 412, hv ? C_DARK : on ? C_TEXT : C_DIM, "mm");
@@ -771,22 +752,20 @@ static void s_list(void)
     row_y0 = TOP_Y + (head[0] ? 34 : 10);
 
     if (loading) { spinner(lx + lw / 2, TOP_Y + PANE_H / 2 - 20, 22, C_ACC, C_CARD); text(F_BOLD, 16, "Loading", lx + lw / 2, TOP_Y + PANE_H / 2 + 32, C_TEXT, "mm"); hint("1 Search"); return; }
-    if (load_failed && tab != T_FAVS && tab != T_LINKS) {
+    if (load_failed && tab != T_FAVS) {
         float by = message("Could not load the list", load_err, true);
         if (button(lx + lw / 2 - 80, by, 160, 40, "Try again", I_REFRESH, true)) { load_tab(); return; }
         hint("A Select   1 Search"); return;
     }
 
     const Station *l; int n; current_list(&l, &n);
-    int extra = tab == T_LINKS ? 1 : 0;            /* "Add a link" takes the first place */
-    int total = n + extra, pages = total ? (total + PER_PAGE - 1) / PER_PAGE : 1; if (page >= pages) page = pages - 1;
+    int total = n, pages = total ? (total + PER_PAGE - 1) / PER_PAGE : 1; if (page >= pages) page = pages - 1;
     peek = -1;
     if (total == 0) {
         message(tab == T_FAVS ? "No favorites yet" : "No stations found", tab == T_FAVS ? "Point at a station and press 2 to keep it here." : "", false);
     } else {
         for (int k = 0; k < PER_PAGE && page * PER_PAGE + k < total; k++) {
-            int i = page * PER_PAGE + k - extra;
-            if (i < 0) { if (button(lx + 8, ROW_Y, lw - 16, ROW_H, "Add a link", I_PLUS, true)) { kb_open(true); sfx_note(SFX_PAGE); return; } continue; }
+            int i = page * PER_PAGE + k;
             current_list(&l, &n); if (i >= n) break;
             station_row(l, n, i, k);
             if (scr != S_LIST) return;
@@ -897,7 +876,7 @@ static void kbd_apply(void)                           /* keys that act like Wii 
         else if (c == KS_Prior) pressed |= WPAD_BUTTON_MINUS;
         else if (c == KS_Next) pressed |= WPAD_BUTTON_PLUS;
         else if (c == ' ' && scr == S_LIST) { if (have_now) toggle_play(); }
-        else if (c == '/' && !menu_open && scr == S_LIST) { kb_open(false); sfx_note(SFX_PAGE); kq_n = 0; return; }
+        else if (c == '/' && !menu_open && scr == S_LIST) { kb_open(); sfx_note(SFX_PAGE); kq_n = 0; return; }
     }
 }
 
@@ -945,10 +924,6 @@ int main(int argc, char **argv)
         { RadioInfo ri; radio_info(&ri); music_want(set_music && (ri.state == R_IDLE || ri.state == R_FAILED)); }
         radio_tick();
         logo_update();
-        if (have_now && !now.uuid[0]) {               /* a new link takes the name the station gives itself */
-            RadioInfo ri; radio_info(&ri);
-            if (ri.state == R_PLAYING && ri.name[0]) { link_rename(now.url, ri.name); for (int i = 0; i < nlinks; i++) if (!strcmp(links[i].url, now.url)) now = links[i]; }
-        }
         switch (scr) {
         case S_LIST: s_list(); break; case S_KEYB: s_keyb(); break;
         case S_SETTINGS: s_settings(); break; case S_ABOUT: s_about(); break; case S_FIT: s_fit(); break;

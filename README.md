@@ -5,7 +5,7 @@ Internet radio for the Wii, using stations from [Radio Browser](https://www.radi
 ## Features
 
 - Popular and top voted stations, genres, countries and search.
-- Favorites and your own stream links.
+- Favorites.
 - Shows the station logo when there is one.
 - Playing a station from the list counts as a listen on Radio Browser.
 - Shows the song title when the station sends one.
