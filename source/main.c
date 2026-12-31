@@ -39,7 +39,7 @@
 #define C_TEXT   RGB(232, 236, 242)     /* not pure white, which blooms on a CRT */
 #define C_DIM    RGB(160, 172, 192)
 #define C_ACC    RGB(62, 166, 255)      /* highlights */
-#define C_LOGO   RGB(236, 178, 66)      /* the name on the About screen */
+#define C_LOGO   C_ACC                 /* the name on the About screen */
 #define C_RED    RGB(214, 62, 46)       /* errors */
 
 static float W = 640, OFX = 0;
