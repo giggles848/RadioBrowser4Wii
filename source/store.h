@@ -1,4 +1,4 @@
-/* Settings, favorites, all under apps/radiobrowser4wii on the SD card. */
+/* Settings and favorites, kept under apps/radiobrowser4wii on the SD card. */
 #ifndef STORE_H
 #define STORE_H
 #include <stdbool.h>
