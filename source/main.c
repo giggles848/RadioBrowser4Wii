@@ -60,7 +60,7 @@ static void apply_view(void)
 
 /* ------------------------------------------------------------------ icons */
 enum { I_SEARCH, I_BACK, I_REFRESH, I_GEAR, I_INFO, I_WARN, I_WIFI, I_HOUR, I_BKSP, I_SHIFT, I_X, I_PLAY, I_STOP, I_PREV, I_NEXT, I_STAR, I_VOL, I_RADIO, I_TRASH, I_PLUS, I_LEFT, I_RIGHT, I_MINUS, I_COUNT };
-static GRRLIB_texImg *IC[I_COUNT], *T_cursor;
+static GRRLIB_texImg *IC[I_COUNT], *T_cursor, *T_title;
 static GRRLIB_texImg *ld(const unsigned char *d) { return GRRLIB_LoadTexturePNG(d); }
 /* GRRLIB places a picture by the top left corner of its scaled size and turns it about that corner, so the
    corner is worked out from where the middle has to end up. */
@@ -133,10 +133,10 @@ static int wrap_lines(char lines[][WRAP_BYTES], int maxl, int f, int sz, const c
 }
 
 /* ------------------------------------------------------------------ app state */
-enum { S_LIST, S_KEYB, S_SETTINGS, S_ABOUT, S_FIT };
+enum { S_LIST, S_KEYB, S_SETTINGS, S_ABOUT, S_FIT, S_TITLE };
 enum { T_POPULAR, T_VOTED, T_GENRES, T_COUNTRIES, T_FAVS, T_SEARCH };
 #define Q_COUNTRIES 100
-static int scr = S_LIST, tab = T_POPULAR;
+static int scr = S_TITLE, tab = T_POPULAR;
 static bool running = true; static int exit_kind; static bool menu_open, exit_confirm;
 static char toast[90]; static int toast_t;
 static void say(const char *m) { snprintf(toast, sizeof toast, "%s", m); toast_t = 150; }
@@ -881,6 +881,31 @@ static void kbd_apply(void)                           /* keys that act like Wii 
     }
 }
 
+/* ------------------------------------------------------------------ title screen */
+static float ramp(int from, int len) { float t = (app_t - from) / (float)len; return t < 0 ? 0 : t > 1 ? 1 : t; }
+static float ease_out_back(float t) { const float c1 = 1.9f, c3 = c1 + 1; float u = t - 1; return 1 + c3 * u * u * u + c1 * u * u; }
+#define FA(c, a) (((c) & 0xFFFFFF00u) | (u32)(a))
+#define TITLE_KEYS (WPAD_BUTTON_A | WPAD_BUTTON_B | WPAD_BUTTON_1 | WPAD_BUTTON_2 | WPAD_BUTTON_PLUS)
+
+/* The name pops out with a small overshoot once the start-up fade is nearly over. */
+static void title_name(float top)
+{
+    float sc = ease_out_back(ramp(26, 26));
+    if (!T_title || sc <= 0.02f) return;
+    float w = T_title->w, h = T_title->h;
+    GRRLIB_DrawImg(floorf(X(CX - w * sc / 2)), floorf(top + h / 2 - h * sc / 2), T_title, 0, sc, sc, 0xFFFFFFFF);
+}
+static void s_title(void)
+{
+    int al = (int)(255 * ramp(52, 16));
+    title_name(70);
+    text(F_BOLD, 18, "Listen to radio stations on your Wii!", CX, 282, FA(C_DIM, al), "mm");
+    if (app_t >= 52 && (button(CX - 80, 320, 160, 44, "Press A", -1, true) || (pressed & TITLE_KEYS))) { scr = S_LIST; sfx_note(SFX_PAGE); }
+    text(F_SEMI, 11, "Music: \"Vibing Over Venus\" Kevin MacLeod (incompetech.com)", CX, 400, FA(C_DIM, al), "mm");
+    text(F_SEMI, 11, "Licensed under Creative Commons: By Attribution 4.0", CX, 416, FA(C_DIM, al), "mm");
+    text(F_SEMI, 11, "https://creativecommons.org/licenses/by/4.0/", CX, 431, FA(C_DIM, al), "mm");
+}
+
 int main(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -905,6 +930,7 @@ int main(int argc, char **argv)
     FT_New_Memory_Face(ft, Dosis_ttf, Dosis_ttf_size, 0, &faces[F_WII]);
     FT_New_Memory_Face(ft, AlfaSlabOne_ttf, AlfaSlabOne_ttf_size, 0, &faces[F_FOUR]);
     FT_Fixed weight = 700 << 16; FT_Set_Var_Design_Coordinates(faces[F_WII], 1, &weight);
+    T_title = ld(title_logo_png);
     T_cursor = ld(cursor_png); if (T_cursor) GRRLIB_SetHandle(T_cursor, 24, 30);   /* turn about the fingertip */
     IC[I_SEARCH] = ld(ph_magnifying_glass_png); IC[I_BACK] = ld(ph_arrow_left_png); IC[I_REFRESH] = ld(ph_arrow_clockwise_png); IC[I_GEAR] = ld(ph_gear_png);
     IC[I_INFO] = ld(ph_info_png); IC[I_WARN] = ld(ph_warning_circle_png); IC[I_WIFI] = ld(ph_wifi_slash_png); IC[I_HOUR] = ld(ph_hourglass_png);
@@ -927,7 +953,7 @@ int main(int argc, char **argv)
         radio_tick();
         logo_update();
         switch (scr) {
-        case S_LIST: s_list(); break; case S_KEYB: s_keyb(); break;
+        case S_TITLE: s_title(); break; case S_LIST: s_list(); break; case S_KEYB: s_keyb(); break;
         case S_SETTINGS: s_settings(); break; case S_ABOUT: s_about(); break; case S_FIT: s_fit(); break;
         }
         if (modal) { reg_base[reg_cur] = reg_n[reg_cur]; clickA = saveA; pressed = saveP & ~WPAD_BUTTON_HOME; overlay(); if (pressed & WPAD_BUTTON_B) { if (exit_confirm) exit_confirm = false; else menu_open = false; } }

@@ -51,6 +51,7 @@ extern const unsigned char sfx_select_3_raw[]; extern const unsigned int sfx_sel
 extern const unsigned char sfx_toggle_1_raw[]; extern const unsigned int sfx_toggle_1_raw_size;
 extern const unsigned char sfx_toggle_2_raw[]; extern const unsigned int sfx_toggle_2_raw_size;
 extern const unsigned char sfx_toggle_3_raw[]; extern const unsigned int sfx_toggle_3_raw_size;
+extern const unsigned char title_logo_png[]; extern const unsigned int title_logo_png_size;
 extern const unsigned char wii_1_l_png[]; extern const unsigned int wii_1_l_png_size;
 extern const unsigned char wii_2_l_png[]; extern const unsigned int wii_2_l_png_size;
 extern const unsigned char wii_a_png[]; extern const unsigned int wii_a_png_size;
