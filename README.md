@@ -10,6 +10,7 @@ Internet radio for the Wii, using stations from [Radio Browser](https://www.radi
 - Playing a station from the list counts as a listen on Radio Browser.
 - Shows the song title when the station sends one.
 - Menu music, which you can turn off.
+- Screensaver for tube TVs: a rainbow visualizer or floating notes that move with the music.
 - Wii Remote, Classic Controller, Wii U Pro Controller, GameCube controller or USB keyboard.
 
 ## Using it

@@ -20,6 +20,9 @@ extern const unsigned char ph_hourglass_png[]; extern const unsigned int ph_hour
 extern const unsigned char ph_info_png[]; extern const unsigned int ph_info_png_size;
 extern const unsigned char ph_magnifying_glass_png[]; extern const unsigned int ph_magnifying_glass_png_size;
 extern const unsigned char ph_minus_png[]; extern const unsigned int ph_minus_png_size;
+extern const unsigned char ph_music_note_png[]; extern const unsigned int ph_music_note_png_size;
+extern const unsigned char ph_music_note_simple_png[]; extern const unsigned int ph_music_note_simple_png_size;
+extern const unsigned char ph_music_notes_png[]; extern const unsigned int ph_music_notes_png_size;
 extern const unsigned char ph_play_png[]; extern const unsigned int ph_play_png_size;
 extern const unsigned char ph_plus_png[]; extern const unsigned int ph_plus_png_size;
 extern const unsigned char ph_radio_png[]; extern const unsigned int ph_radio_png_size;

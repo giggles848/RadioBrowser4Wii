@@ -19,6 +19,7 @@ bool audio_music_start(AudioSrc *src);        /* takes ownership; closed by audi
 void audio_music_stop(void);
 void audio_music_pause(bool p);
 void audio_music_volume(int v0_5);
+void audio_snapshot(s16 *out, int n);        /* the sound being heard now, mono, up to 1024 samples */
 int  audio_seconds(void);                     /* seconds actually played */
 int  audio_ms(void);                          /* same, in milliseconds (about 40 ms steps) */
 bool audio_done(void);

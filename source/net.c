@@ -555,6 +555,11 @@ static int hls_stream(const char *start, const StreamCb *cb, char *err, size_t e
         long long end = h->first + h->count;
         if (next < 0 || next > end + 1) next = end - 3;    /* start near the newest; also if the numbering starts over */
         if (next < h->first) next = h->first;
+        /* Some stations name a song only on the piece where it starts. Joining in the middle of one, the name
+           is on a piece that is not played, so the newest one before the starting point is shown. */
+        if (!told && cb->title)
+            for (long long i = next - 1; i >= h->first; i--)
+                if (h->seg[i - h->first].title[0]) { cb->title(cb->ctx, h->seg[i - h->first].title); break; }
         bool got = false;
         for (; next < end && !cb->stopped(cb->ctx); next++) {
             const HlsSegment *s = &h->seg[next - h->first];

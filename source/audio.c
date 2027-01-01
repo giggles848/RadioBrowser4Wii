@@ -46,6 +46,22 @@ static void fill_dma(u8 *out)
    puts a click at every chunk boundary. */
 static void dma_cb(void) { hwi = (hwi + 1) % 3; AUDIO_InitDMA((u32)dma[hwi], CHUNK); fill_dma(dma[(hwi + 1) % 3]); }
 
+/* The DMA callback has just queued dma[hwi] and refilled the one after it, so the third buffer is the one
+   being heard. The volume is taken back out, so that quiet listening still moves the screensaver. */
+void audio_snapshot(s16 *out, int n)
+{
+    if (n > CHUNK / 4) n = CHUNK / 4;
+    memset(out, 0, (size_t)n * sizeof *out);
+    int v = vol;
+    if (!hw_up || v <= 0) return;
+    u32 level; _CPU_ISR_Disable(level);
+    const s16 *s = (const s16 *)dma[(hwi + 2) % 3];
+    for (int i = 0; i < n; i++) {
+        int m = (s[2 * i] + s[2 * i + 1]) * 5 / (2 * v);
+        out[i] = (s16)(m > 32767 ? 32767 : m < -32768 ? -32768 : m);
+    }
+    _CPU_ISR_Restore(level);
+}
 void audio_init_once(void)
 {
     if (hw_up) return;

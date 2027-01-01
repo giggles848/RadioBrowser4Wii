@@ -59,7 +59,7 @@ static void apply_view(void)
 #include "ui_core.h"
 
 /* ------------------------------------------------------------------ icons */
-enum { I_SEARCH, I_BACK, I_REFRESH, I_GEAR, I_INFO, I_WARN, I_WIFI, I_HOUR, I_BKSP, I_SHIFT, I_X, I_PLAY, I_STOP, I_PREV, I_NEXT, I_STAR, I_VOL, I_RADIO, I_TRASH, I_PLUS, I_LEFT, I_RIGHT, I_MINUS, I_COUNT };
+enum { I_SEARCH, I_BACK, I_REFRESH, I_GEAR, I_INFO, I_WARN, I_WIFI, I_HOUR, I_BKSP, I_SHIFT, I_X, I_PLAY, I_STOP, I_PREV, I_NEXT, I_STAR, I_VOL, I_RADIO, I_TRASH, I_PLUS, I_LEFT, I_RIGHT, I_MINUS, I_NOTE, I_NOTE2, I_NOTE3, I_COUNT };
 static GRRLIB_texImg *IC[I_COUNT], *T_cursor, *T_title;
 static GRRLIB_texImg *ld(const unsigned char *d) { return GRRLIB_LoadTexturePNG(d); }
 /* GRRLIB places a picture by the top left corner of its scaled size and turns it about that corner, so the
@@ -315,6 +315,8 @@ static void logo_update(void)                         /* once a frame */
     }
     LWP_MutexUnlock(api_mx);
 }
+
+#include "saver.h"
 
 static void play_current(void)
 {
@@ -780,24 +782,32 @@ static void s_list(void)
     pager(lx + lw / 2, &page, pages);
 }
 
-static void settings_row(float y, const char *label) { rrect(LM, y, CWD, 44, 9, C_CARD); text(F_BOLD, 17, label, LM + 16, y + 22, C_TEXT, "lm"); }
-static bool row_btn(float y, const char *label, int style) { float bw = 96; bool hv = hit(RM - bw - 8, y + 6, bw, 32); rrect(RM - bw - 8, y + 6, bw, 32, 8, hv ? C_TEXT : style ? C_ACC : C_DARK); text(F_BOLD, 15, label, RM - bw / 2 - 8, y + 22, hv || style ? C_DARK : C_TEXT, "mm"); return click(RM - bw - 8, y + 6, bw, 32); }
+static void settings_row(float y, const char *label) { rrect(LM, y, CWD, 40, 9, C_CARD); text(F_BOLD, 17, label, LM + 16, y + 20, C_TEXT, "lm"); }
+static bool row_btn(float y, const char *label, int style) { float bw = 96; bool hv = hit(RM - bw - 8, y + 5, bw, 30); rrect(RM - bw - 8, y + 5, bw, 30, 8, hv ? C_TEXT : style ? C_ACC : C_DARK); text(F_BOLD, 15, label, RM - bw / 2 - 8, y + 20, hv || style ? C_DARK : C_TEXT, "mm"); return click(RM - bw - 8, y + 5, bw, 30); }
 static void s_settings(void)
 {
     bool bk = false; topbar("Settings", &bk);
     if (bk || (pressed & WPAD_BUTTON_B)) { scr = S_LIST; sfx_note(SFX_BACK); return; }
-    float y = 102;
+    float y = 74;
     settings_row(y, "Click sounds");
     if (row_btn(y, set_clicks ? "On" : "Off", set_clicks ? 1 : 0)) { set_clicks = !set_clicks; sfx_enable(set_clicks); settings_save(); sfx_note(SFX_TOGGLE); }
-    y += 52; settings_row(y, "Menu music");
+    y += 45; settings_row(y, "Menu music");
     if (row_btn(y, set_music ? "On" : "Off", set_music ? 1 : 0)) { set_music = !set_music; settings_save(); sfx_note(SFX_TOGGLE); }
-    y += 52; settings_row(y, "Vibration");
+    y += 45; settings_row(y, "Vibration");
     if (row_btn(y, set_rumble ? "On" : "Off", set_rumble ? 1 : 0)) { set_rumble = !set_rumble; settings_save(); sfx_note(SFX_TOGGLE); }
-    y += 52; settings_row(y, "Clock");
+    y += 45; settings_row(y, "Clock");
     if (row_btn(y, clock_24h() ? "24 hour" : "12 hour", 0)) { set_clock24 = !clock_24h(); settings_save(); sfx_note(SFX_TOGGLE); }
-    y += 52; settings_row(y, "Screen size");
+    y += 45; settings_row(y, "Screensaver");
+    char wait[12]; snprintf(wait, sizeof wait, "%d min", set_saver);
+    if (row_btn(y, set_saver ? wait : "Off", 0)) {            /* Off, 1, 5, 10, 30, then Off again */
+        set_saver = set_saver == 0 ? 1 : set_saver == 1 ? 5 : set_saver == 5 ? 10 : set_saver == 10 ? 30 : 0;
+        settings_save(); sfx_note(SFX_TOGGLE);
+    }
+    y += 45; settings_row(y, "Screensaver style");
+    if (row_btn(y, set_saver_style ? "Notes" : "Visualizer", 0)) { set_saver_style = !set_saver_style; settings_save(); sfx_note(SFX_TOGGLE); }
+    y += 45; settings_row(y, "Screen size");
     if (row_btn(y, "Adjust", 0)) { fit_px = pad_x(); fit_py = pad_y(); scr = S_FIT; sfx_note(SFX_PAGE); }
-    y += 52; settings_row(y, "About and credits");
+    y += 45; settings_row(y, "About and credits");
     if (row_btn(y, "Open", 0)) { scr = S_ABOUT; sfx_note(SFX_PAGE); }
     hint("A Select   B Back");
 }
@@ -881,6 +891,33 @@ static void kbd_apply(void)                           /* keys that act like Wii 
     }
 }
 
+/* ------------------------------------------------------------------ waiting for the screensaver */
+static bool saver_on;
+static u64 last_input, last_frame;
+static float saver_age;            /* seconds since the wait ran out */
+#define SAVER_FADE 2.0f            /* seconds the screensaver takes to fade in over the app */
+
+/* Runs right after the controllers are read. The press or movement that wakes the screen does nothing else. */
+static void saver_check(void)
+{
+    static float ref_x = -9999, ref_y = -9999;
+    if (!set_saver && !saver_on) { last_input = gettime(); return; }
+    bool moved = false;
+    if (last_ir_ok && fabsf(last_ir_x - ref_x) + fabsf(last_ir_y - ref_y) > 24) {   /* a resting remote jitters a little */
+        moved = true; ref_x = last_ir_x; ref_y = last_ir_y;
+    }
+    bool used = moved || pressed || held || stick_x || stick_y || stick_scroll || kbd_press || kq_n;
+    u64 now_t = gettime();
+    if (!used) {
+        if (!saver_on && set_saver && diff_sec(last_input, now_t) >= (u32)set_saver * 60) { saver_on = true; saver_age = 0; saver_start(); }
+        return;
+    }
+    last_input = now_t;
+    if (!saver_on) return;
+    saver_on = false;
+    pressed = held = 0; clickA = false; stick_scroll = 0; kbd_press = 0; kq_n = 0;
+}
+
 /* ------------------------------------------------------------------ title screen */
 static float ramp(int from, int len) { float t = (app_t - from) / (float)len; return t < 0 ? 0 : t > 1 ? 1 : t; }
 static float ease_out_back(float t) { const float c1 = 1.9f, c3 = c1 + 1; float u = t - 1; return 1 + c3 * u * u * u + c1 * u * u; }
@@ -941,8 +978,12 @@ int main(int argc, char **argv)
     WGL[G_UP] = ld(wii_up_l_png); WGL[G_DOWN] = ld(wii_down_l_png); WGL[G_LEFT] = ld(wii_left_l_png); WGL[G_RIGHT] = ld(wii_right_l_png);
     if (!sd) say("No SD card: favorites will not be saved");
     load_tab();
+    last_input = last_frame = gettime();
     while (running) {
-        read_input(); kbd_apply();
+        read_input(); saver_check(); kbd_apply();
+        u64 frame_t = gettime();
+        float dt = diff_usec(last_frame, frame_t) / 1000000.0f; last_frame = frame_t;
+        if (dt > 0.1f) dt = 0.1f;
         if (ntc > MAXT - 60) tcache_purge();
         if (pressed & WPAD_BUTTON_HOME) { if (menu_open && !exit_confirm) menu_open = false; else { menu_open = true; exit_confirm = false; } }
         screen_fill(C_BG);
@@ -952,6 +993,14 @@ int main(int argc, char **argv)
         { RadioInfo ri; radio_info(&ri); music_want(set_music && (ri.state == R_IDLE || ri.state == R_FAILED)); }
         radio_tick();
         logo_update();
+        if (saver_on) saver_age += dt;
+        if (saver_on && saver_age >= SAVER_FADE) {
+            for (int c = 0; c < WPAD_MAX_WIIMOTES; c++) WPAD_Rumble(c, 0);
+            rumble_t = 0; toast_t = 0;
+            saver_draw(dt, 1);
+            GRRLIB_Render();
+            continue;
+        }
         switch (scr) {
         case S_TITLE: s_title(); break; case S_LIST: s_list(); break; case S_KEYB: s_keyb(); break;
         case S_SETTINGS: s_settings(); break; case S_ABOUT: s_about(); break; case S_FIT: s_fit(); break;
@@ -979,6 +1028,7 @@ int main(int argc, char **argv)
             GRRLIB_DrawImg(cx - 21, cy - 27, T_cursor, pang, 1, 1, RGBA(60, 0, 0, 80));
             GRRLIB_DrawImg(cx - 24, cy - 30, T_cursor, pang, 1, 1, RGBA(255, 255, 255, 255));
         }
+        if (saver_on) saver_draw(dt, saver_age / SAVER_FADE);     /* fading in over the app */
         GRRLIB_Render();
     }
     for (int c = 0; c < WPAD_MAX_WIIMOTES; c++) WPAD_Rumble(c, 0);

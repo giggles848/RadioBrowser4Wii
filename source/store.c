@@ -9,7 +9,7 @@
 #endif
 #include "store.h"
 
-int set_clicks = 1, set_rumble = 1, set_padx = -1, set_pady = -1, set_volume = 4, set_music = 1, set_clock24 = -1;   /* -1: follow the console region */
+int set_clicks = 1, set_rumble = 1, set_padx = -1, set_pady = -1, set_volume = 4, set_music = 1, set_clock24 = -1, set_saver, set_saver_style;   /* -1: follow the console region */
 Station favs[MAX_SAVED];
 int nfavs;
 static bool sd_ok;
@@ -55,6 +55,8 @@ bool store_init(void)
             else if (sscanf(ln, "rumble=%d", &v) == 1) set_rumble = v != 0;
             else if (sscanf(ln, "music=%d", &v) == 1) set_music = v != 0;
             else if (sscanf(ln, "clock24=%d", &v) == 1 && (v == 0 || v == 1)) set_clock24 = v;
+            else if (sscanf(ln, "screensaver=%d", &v) == 1 && (v == 0 || v == 1 || v == 5 || v == 10 || v == 30)) set_saver = v;
+            else if (sscanf(ln, "screensaver_style=%d", &v) == 1) set_saver_style = v != 0;
             else if (sscanf(ln, "volume=%d", &v) == 1 && v >= 0 && v <= 5) set_volume = v;
             else if (sscanf(ln, "marginx=%d", &v) == 1 && v >= 0 && v <= 15) set_padx = v;
             else if (sscanf(ln, "marginy=%d", &v) == 1 && v >= 0 && v <= 15) set_pady = v;
@@ -70,7 +72,7 @@ void settings_save(void)
 {
     if (!sd_ok) return;
     FILE *f = fopen(ROOT "/settings.txt", "w"); if (!f) return;
-    fprintf(f, "clicks=%d\nrumble=%d\nvolume=%d\nmarginx=%d\nmarginy=%d\nmusic=%d\nclock24=%d\n", set_clicks, set_rumble, set_volume, set_padx < 0 ? 0 : set_padx, set_pady < 0 ? 0 : set_pady, set_music, set_clock24);
+    fprintf(f, "clicks=%d\nrumble=%d\nvolume=%d\nmarginx=%d\nmarginy=%d\nmusic=%d\nclock24=%d\nscreensaver=%d\nscreensaver_style=%d\n", set_clicks, set_rumble, set_volume, set_padx < 0 ? 0 : set_padx, set_pady < 0 ? 0 : set_pady, set_music, set_clock24, set_saver, set_saver_style);
     fclose(f);
 }
 
