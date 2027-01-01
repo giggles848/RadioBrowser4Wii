@@ -447,7 +447,7 @@ static void s_fit(void)
     text(F_BOLD, 22, v, CX + 112, 302, C_TEXT, "mm");
     if (step_btn(CX + 160, 302, true) && fit_py < 15) { fit_py++; ch = true; }
     if (button(CX - 168, 354, 160, 38, "Reset", -1, false)) { fit_px = fit_py = 0; ch = true; }
-    if (button(CX + 8, 354, 160, 38, "Done", -1, true)) { fit_leave(true); return; }
+    if (button(CX + 8, 354, 160, 38, "Done", -1, false)) { fit_leave(true); return; }
     if (ch) { fit_apply(fit_px, fit_py); apply_view(); sfx_note(SFX_PAGE); }
     hint("A Select   B Cancel");
 }
@@ -505,7 +505,7 @@ static void s_keyb(void)
     { if (button(x, y, 140, 36, "Space", -1, kbd_lit_sym(' ', 0))) kb_add(' '); x += 148; }
     if (button(x, y, 112, 36, "Delete", I_BKSP, kbd_lit_sym(KS_BackSpace, 0)) || (pressed & WPAD_BUTTON_MINUS)) kb_del();
     x += 120;
-    if (button(x, y, 130, 36, "Search", I_SEARCH, true) || (pressed & WPAD_BUTTON_PLUS)) kb_finish();
+    if (button(x, y, 130, 36, "Search", I_SEARCH, false) || (pressed & WPAD_BUTTON_PLUS)) kb_finish();
     hint(kbd_seen ? "Type on the keyboard   Enter Done   Esc Cancel" : "A Type   - Delete   + Done   B Cancel");
 }
 
@@ -755,7 +755,7 @@ static void s_list(void)
     if (loading) { spinner(lx + lw / 2, TOP_Y + PANE_H / 2 - 20, 22, C_ACC, C_CARD); text(F_BOLD, 16, "Loading", lx + lw / 2, TOP_Y + PANE_H / 2 + 32, C_TEXT, "mm"); hint("1 Search"); return; }
     if (load_failed && tab != T_FAVS) {
         float by = message("Could not load the list", load_err, true);
-        if (button(lx + lw / 2 - 80, by, 160, 40, "Try again", I_REFRESH, true)) { load_tab(); return; }
+        if (button(lx + lw / 2 - 80, by, 160, 40, "Try again", I_REFRESH, false)) { load_tab(); return; }
         hint("A Select   1 Search"); return;
     }
 
@@ -830,13 +830,13 @@ static void overlay(void)
     if (exit_confirm) {
         card(CX - 190, 150, 380, 180);
         text(F_BOLD, 24, "Exit to the Wii Menu?", CX, 190, C_TEXT, "mm");
-        if (button(CX - 150, 250, 140, 42, "Yes", -1, true)) running = false;
+        if (button(CX - 150, 250, 140, 42, "Yes", -1, false)) running = false;
         if (button(CX + 10, 250, 140, 42, "No", -1, false)) exit_confirm = false;
         return;
     }
     card(CX - 190, 130, 380, 220);
     text(F_BOLD, 24, "HOME Menu", CX, 166, C_TEXT, "mm");
-    if (button(CX - 150, 210, 300, 42, "Back to Radio Browser", -1, true)) menu_open = false;
+    if (button(CX - 150, 210, 300, 42, "Back to Radio Browser", -1, false)) menu_open = false;
     if (button(CX - 150, 266, 300, 42, "Exit to Wii Menu", -1, false)) exit_confirm = true;
     if (kbd_seen) text(F_SEMI, 12, "Keyboard: Home opens or closes this menu, Esc goes back", CX, 332, C_DIM, "mm");
 }
@@ -900,7 +900,7 @@ static void s_title(void)
     int al = (int)(255 * ramp(52, 16));
     title_name(70);
     text(F_BOLD, 18, "Listen to radio stations on your Wii!", CX, 282, FA(C_DIM, al), "mm");
-    if (app_t >= 52 && (button(CX - 80, 320, 160, 44, "Press A", -1, true) || (pressed & TITLE_KEYS))) { scr = S_LIST; sfx_note(SFX_PAGE); }
+    if (app_t >= 52 && (button(CX - 80, 320, 160, 44, "Press A", -1, false) || (pressed & TITLE_KEYS))) { scr = S_LIST; sfx_note(SFX_PAGE); }
     text(F_SEMI, 11, "Music: \"Vibing Over Venus\" Kevin MacLeod (incompetech.com)", CX, 400, FA(C_DIM, al), "mm");
     text(F_SEMI, 11, "Licensed under Creative Commons: By Attribution 4.0", CX, 416, FA(C_DIM, al), "mm");
     text(F_SEMI, 11, "https://creativecommons.org/licenses/by/4.0/", CX, 431, FA(C_DIM, al), "mm");
