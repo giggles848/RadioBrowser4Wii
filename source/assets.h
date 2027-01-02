@@ -15,8 +15,6 @@ extern const unsigned char ph_arrow_left_png[]; extern const unsigned int ph_arr
 extern const unsigned char ph_backspace_png[]; extern const unsigned int ph_backspace_png_size;
 extern const unsigned char ph_caret_left_png[]; extern const unsigned int ph_caret_left_png_size;
 extern const unsigned char ph_caret_right_png[]; extern const unsigned int ph_caret_right_png_size;
-extern const unsigned char ph_check_circle_png[]; extern const unsigned int ph_check_circle_png_size;
-extern const unsigned char ph_download_simple_png[]; extern const unsigned int ph_download_simple_png_size;
 extern const unsigned char ph_gear_png[]; extern const unsigned int ph_gear_png_size;
 extern const unsigned char ph_hourglass_png[]; extern const unsigned int ph_hourglass_png_size;
 extern const unsigned char ph_info_png[]; extern const unsigned int ph_info_png_size;
