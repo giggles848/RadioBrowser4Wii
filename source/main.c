@@ -19,6 +19,7 @@
 #include <ogc/lwp_watchdog.h>
 #include <wiikeyboard/keyboard.h>
 #include "assets.h"
+#include "selfupdate.h"
 #include "sfx.h"
 #include "audio.h"
 #include "pads.h"
@@ -59,7 +60,7 @@ static void apply_view(void)
 #include "ui_core.h"
 
 /* ------------------------------------------------------------------ icons */
-enum { I_SEARCH, I_BACK, I_REFRESH, I_GEAR, I_INFO, I_WARN, I_WIFI, I_HOUR, I_BKSP, I_SHIFT, I_X, I_PLAY, I_STOP, I_PREV, I_NEXT, I_STAR, I_VOL, I_RADIO, I_TRASH, I_PLUS, I_LEFT, I_RIGHT, I_MINUS, I_NOTE, I_NOTE2, I_NOTE3, I_COUNT };
+enum { I_SEARCH, I_BACK, I_REFRESH, I_GEAR, I_INFO, I_WARN, I_WIFI, I_HOUR, I_BKSP, I_SHIFT, I_X, I_PLAY, I_STOP, I_PREV, I_NEXT, I_STAR, I_VOL, I_RADIO, I_TRASH, I_PLUS, I_LEFT, I_RIGHT, I_MINUS, I_NOTE, I_NOTE2, I_NOTE3, I_DOWN, I_OK, I_COUNT };
 static GRRLIB_texImg *IC[I_COUNT], *T_cursor, *T_title;
 static GRRLIB_texImg *ld(const unsigned char *d) { return GRRLIB_LoadTexturePNG(d); }
 /* GRRLIB places a picture by the top left corner of its scaled size and turns it about that corner, so the
@@ -133,10 +134,10 @@ static int wrap_lines(char lines[][WRAP_BYTES], int maxl, int f, int sz, const c
 }
 
 /* ------------------------------------------------------------------ app state */
-enum { S_LIST, S_KEYB, S_SETTINGS, S_ABOUT, S_FIT, S_TITLE };
+enum { S_LIST, S_KEYB, S_SETTINGS, S_ABOUT, S_FIT, S_TITLE, S_UPDATE, S_CHECK };
 enum { T_POPULAR, T_VOTED, T_GENRES, T_COUNTRIES, T_FAVS, T_SEARCH };
 #define Q_COUNTRIES 100
-static int scr = S_TITLE, tab = T_POPULAR;
+static int scr = S_CHECK, tab = T_POPULAR;
 static bool running = true; static int exit_kind; static bool menu_open, exit_confirm;
 static char toast[90]; static int toast_t;
 static void say(const char *m) { snprintf(toast, sizeof toast, "%s", m); toast_t = 150; }
@@ -183,6 +184,14 @@ static void pick_servers(void)                        /* the service asks apps t
     }
     server_i = (int)(gettime() % (u64)(found ? found : nservers));
 }
+/* the app's own update, looked for once at start-up on the same background thread as the station lists */
+static Release newer; static volatile bool check_done, have_newer, self_want, self_over;
+static bool self_busy, self_done, self_stop;
+static volatile int self_phase, self_rc; static volatile long long self_got, self_total; static char self_err[160];
+static void self_dl(size_t got, double total) { self_got = (long long)got; self_total = total > 0 ? (long long)total : 0; }
+static void self_sha(long long done, long long total) { self_got = done; self_total = total; }
+static void self_unz(int done, int total) { self_got = done; self_total = total; }
+
 static void *api_thread(void *arg)
 {
     (void)arg; int done = 0, logo_done = 0;
@@ -192,6 +201,19 @@ static void *api_thread(void *arg)
         Req r = want_req; int n = want_n; char click[40]; memcpy(click, click_uuid, sizeof click); click_uuid[0] = 0;
         char pic_url[256]; int pic_n = logo_want_n; memcpy(pic_url, logo_url, sizeof pic_url);
         LWP_MutexUnlock(api_mx);
+        if (!check_done) {                            /* first of all, so the start-up screen is short */
+            api_busy = true;
+            char e[120];
+            if (net_setup(e, sizeof e) == 0) have_newer = selfupdate_check(&newer);
+            check_done = true; api_busy = false;
+            continue;
+        }
+        if (self_want) {
+            self_want = false; api_busy = true;
+            self_rc = selfupdate_install(&newer, &self_phase, self_dl, self_sha, self_unz, self_err, sizeof self_err);
+            self_over = true; api_busy = false;
+            continue;
+        }
         if (n == done && !click[0] && pic_n != logo_done) {          /* lists go first, a logo can wait */
             logo_done = pic_n;
             api_busy = true;
@@ -932,15 +954,56 @@ static void title_name(float top)
     float w = T_title->w, h = T_title->h;
     GRRLIB_DrawImg(floorf(X(CX - w * sc / 2)), floorf(top + h / 2 - h * sc / 2), T_title, 0, sc, sc, 0xFFFFFFFF);
 }
+/* Before the title screen, while the background thread looks for a newer version. */
+static void s_check(void)
+{
+    spinner(CX, 219, 24, C_ACC, C_BG);
+    text(F_BOLD, 18, "Checking for updates", CX, 278, C_TEXT, "mm");
+    if (check_done || !api_live) { scr = S_TITLE; app_t = 0; }     /* the title's opening runs from its start */
+}
 static void s_title(void)
 {
     int al = (int)(255 * ramp(52, 16));
     title_name(70);
     text(F_BOLD, 18, "Listen to radio stations on your Wii!", CX, 282, FA(C_DIM, al), "mm");
-    if (app_t >= 52 && (button(CX - 80, 320, 160, 44, "Press A", -1, false) || (pressed & TITLE_KEYS))) { scr = S_LIST; sfx_note(SFX_PAGE); }
+    if (app_t >= 52 && (button(CX - 80, 320, 160, 44, "Press A", -1, false) || (pressed & TITLE_KEYS))) { scr = have_newer ? S_UPDATE : S_LIST; sfx_note(SFX_PAGE); }
     text(F_SEMI, 11, "Music: \"Vibing Over Venus\" Kevin MacLeod (incompetech.com)", CX, 400, FA(C_DIM, al), "mm");
     text(F_SEMI, 11, "Licensed under Creative Commons: By Attribution 4.0", CX, 416, FA(C_DIM, al), "mm");
     text(F_SEMI, 11, "https://creativecommons.org/licenses/by/4.0/", CX, 431, FA(C_DIM, al), "mm");
+}
+
+static void s_update(void)
+{
+    if (self_busy && self_over) {                                   /* finished */
+        self_busy = self_over = false;
+        if (!self_rc) self_done = true;
+        else if (self_stop) say("Update stopped");
+        else say(self_rc <= -700 || self_rc == -401 ? self_err : "The update couldn't be downloaded");
+        sfx_note(SFX_PAGE);
+    }
+    float y = 110;
+    card(CX - 240, y, 480, 220);
+    icon_c(self_done ? I_OK : I_DOWN, CX, y + 48, 44, C_TEXT, 0);
+    char t[60];
+    if (self_done) snprintf(t, sizeof t, "Updated to %s", newer.version);
+    else if (self_busy) snprintf(t, sizeof t, "%s", self_stop ? "Stopping..." : self_phase == 3 ? "Unpacking..." : self_phase == 2 ? "Checking the download..." : "Downloading...");
+    else snprintf(t, sizeof t, "Version %s is out", newer.version);
+    text(F_BOLD, 24, t, CX, y + 104, C_TEXT, "mm");
+    if (self_done) {
+        if (button(CX - 90, y + 150, 180, 40, "Exit", -1, false)) running = false;
+        hint("A Select");
+    } else if (self_busy) {
+        float frac = self_total > 0 ? (float)self_got / self_total : 0; if (frac > 1) frac = 1;
+        rrect(CX - 160, y + 128, 320, 10, 5, C_CARD); rrect(CX - 160, y + 128, fmaxf(10, 320 * frac), 10, 5, C_ACC);
+        if (self_phase == 1 && !self_stop && (button(CX - 60, y + 158, 120, 40, "Cancel", -1, false) || (pressed & WPAD_BUTTON_B))) { self_stop = true; net_cancel = 1; }
+        hint(self_phase == 1 ? "B Cancel" : "Working");
+    } else {
+        if (button(CX - 190, y + 150, 180, 40, "Update", -1, false)) {
+            self_busy = true; self_stop = false; self_phase = 1; self_got = self_total = 0; net_cancel = 0; self_want = true; sfx_note(SFX_SELECT); return;
+        }
+        if (button(CX + 10, y + 150, 180, 40, "Not now", -1, false) || (pressed & WPAD_BUTTON_B)) { scr = S_LIST; sfx_note(SFX_BACK); }
+        hint("A Select   B Not now");
+    }
 }
 
 int main(int argc, char **argv)
@@ -973,7 +1036,7 @@ int main(int argc, char **argv)
     IC[I_INFO] = ld(ph_info_png); IC[I_WARN] = ld(ph_warning_circle_png); IC[I_WIFI] = ld(ph_wifi_slash_png); IC[I_HOUR] = ld(ph_hourglass_png);
     IC[I_BKSP] = ld(ph_backspace_png); IC[I_SHIFT] = ld(ph_arrow_fat_up_png); IC[I_X] = ld(ph_x_circle_png); IC[I_PLAY] = ld(ph_play_png); IC[I_STOP] = ld(ph_stop_png);
     IC[I_PREV] = ld(ph_skip_back_png); IC[I_NEXT] = ld(ph_skip_forward_png); IC[I_STAR] = ld(ph_star_png); IC[I_VOL] = ld(ph_speaker_high_png);
-    IC[I_RADIO] = ld(ph_radio_png); IC[I_TRASH] = ld(ph_trash_png); IC[I_PLUS] = ld(ph_plus_png); IC[I_LEFT] = ld(ph_caret_left_png); IC[I_RIGHT] = ld(ph_caret_right_png); IC[I_MINUS] = ld(ph_minus_png);
+    IC[I_DOWN] = ld(ph_download_simple_png); IC[I_OK] = ld(ph_check_circle_png); IC[I_RADIO] = ld(ph_radio_png); IC[I_TRASH] = ld(ph_trash_png); IC[I_PLUS] = ld(ph_plus_png); IC[I_LEFT] = ld(ph_caret_left_png); IC[I_RIGHT] = ld(ph_caret_right_png); IC[I_MINUS] = ld(ph_minus_png);
     WGL[G_A] = ld(wii_a_l_png); WGL[G_B] = ld(wii_b_l_png); WGL[G_ONE] = ld(wii_1_l_png); WGL[G_TWO] = ld(wii_2_l_png); WGL[G_PLUS] = ld(wii_plus_l_png); WGL[G_MINUS] = ld(wii_minus_l_png); WGL[G_HOME] = ld(wii_home_l_png); WGL[G_DPAD] = ld(wii_dpad_l_png);
     WGL[G_UP] = ld(wii_up_l_png); WGL[G_DOWN] = ld(wii_down_l_png); WGL[G_LEFT] = ld(wii_left_l_png); WGL[G_RIGHT] = ld(wii_right_l_png);
     if (!sd) say("No SD card: favorites will not be saved");
@@ -985,6 +1048,7 @@ int main(int argc, char **argv)
         float dt = diff_usec(last_frame, frame_t) / 1000000.0f; last_frame = frame_t;
         if (dt > 0.1f) dt = 0.1f;
         if (ntc > MAXT - 60) tcache_purge();
+        if (self_busy) pressed &= ~WPAD_BUTTON_HOME;
         if (pressed & WPAD_BUTTON_HOME) { if (menu_open && !exit_confirm) menu_open = false; else { menu_open = true; exit_confirm = false; } }
         screen_fill(C_BG);
         bool modal = menu_open; bool saveA = clickA; u32 saveP = pressed;
@@ -1002,8 +1066,8 @@ int main(int argc, char **argv)
             continue;
         }
         switch (scr) {
-        case S_TITLE: s_title(); break; case S_LIST: s_list(); break; case S_KEYB: s_keyb(); break;
-        case S_SETTINGS: s_settings(); break; case S_ABOUT: s_about(); break; case S_FIT: s_fit(); break;
+        case S_CHECK: s_check(); break; case S_TITLE: s_title(); break; case S_LIST: s_list(); break; case S_KEYB: s_keyb(); break;
+        case S_SETTINGS: s_settings(); break; case S_ABOUT: s_about(); break; case S_FIT: s_fit(); break; case S_UPDATE: s_update(); break;
         }
         if (modal) { reg_base[reg_cur] = reg_n[reg_cur]; clickA = saveA; pressed = saveP & ~WPAD_BUTTON_HOME; overlay(); if (pressed & WPAD_BUTTON_B) { if (exit_confirm) exit_confirm = false; else menu_open = false; } }
         if (sfx_kind >= 0 && set_clicks) sfx_play(sfx_kind);
@@ -1036,6 +1100,7 @@ int main(int argc, char **argv)
     radio_shutdown(); audio_shutdown();
     api_quit = true; net_cancel = 1;
     for (int i = 0; i < 300 && api_live && api_busy; i++) usleep(10000);     /* up to 3 seconds for background work to stop */
+    while (self_busy && !self_over) usleep(10000);                           /* an update that is writing files is waited for */
     WPAD_Shutdown();        /* no more remote input may arrive while memory is being freed */
     /* KEYBOARD_Deinit is not called: it waits for the keyboard thread, which sits in a blocking USB read until a key is pressed. */
     GRRLIB_Exit();
